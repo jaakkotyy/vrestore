@@ -23,6 +23,14 @@ denoise:
   method: hqdn3d
   strength: medium
 
+color:
+  enabled: true
+  black_point: 0.0     # e.g. 0.06 if blacks look grey/milky
+  auto_levels: true
+  levels_independence: 0.0   # linked: fix contrast, keep the color balance
+  levels_strength: 0.6
+  saturation: 1.1      # VHS chroma is usually washed out
+
 audio:
   keep: true
   sync: true

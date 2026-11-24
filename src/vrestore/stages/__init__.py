@@ -5,6 +5,7 @@ from __future__ import annotations
 from vrestore.config import DeinterlaceMode, PipelineConfig, TimingMethod
 from vrestore.stages.audio import AudioStage
 from vrestore.stages.base import Stage, StageKind
+from vrestore.stages.color import ColorStage
 from vrestore.stages.crop import CropStage
 from vrestore.stages.deflicker import DeflickerStage
 from vrestore.stages.deinterlace import DeinterlaceStage
@@ -15,6 +16,7 @@ from vrestore.stages.timing import FrameRateStage, TimingStage
 
 __all__ = [
     "AudioStage",
+    "ColorStage",
     "CropStage",
     "DeflickerStage",
     "DeinterlaceStage",
@@ -32,7 +34,7 @@ __all__ = [
 def build_stages(config: PipelineConfig) -> list[Stage]:
     """All stages in pipeline order. Disabled ones are skipped by the planner.
 
-    Still to come: color (after denoise), upscale and interpolate (before frame rate).
+    Still to come: upscale and interpolate (between color and frame rate).
     """
     deinterlace = config.deinterlace
     timing = config.timing
@@ -47,6 +49,7 @@ def build_stages(config: PipelineConfig) -> list[Stage]:
         DeflickerStage(config.deflicker),
         StabilizeStage(config.stabilize),
         DenoiseStage(config.denoise),
+        ColorStage(config.color),
         FrameRateStage(config.timing),
         AudioStage(config.audio),
     ]

@@ -126,6 +126,59 @@ class StabilizeConfig(_Model):
     sharpen: bool = True  # light unsharp mask after the transform, as vid.stab recommends
 
 
+class ColorCast(StrEnum):
+    NONE = "none"
+    MAGENTA = "magenta"  # faded Ektachrome / many Kodak stocks
+    RED = "red"
+    GREEN = "green"
+    BLUE = "blue"
+
+
+class ColorConfig(_Model):
+    enabled: bool = False
+    # Manual black/white point (0-1 input level), e.g. black_point 0.06 for milky VHS blacks.
+    black_point: float = Field(0.0, ge=0, le=0.5)
+    white_point: float = Field(1.0, ge=0.5, le=1)
+    # Known dye shift, corrected before auto levels. 0-1.
+    cast: ColorCast = ColorCast.NONE
+    cast_strength: float = Field(0.5, ge=0, le=1)
+    # Auto levels (FFmpeg normalize): stretches the darkest/brightest parts to full range.
+    auto_levels: bool = False
+    levels_strength: float = Field(0.7, ge=0, le=1, description="Blend with the original; 1 = full stretch")
+    # 0 = stretch R, G, B together (keeps color balance); 1 = each channel on its
+    # own, which also neutralizes casts and restores faded film dyes.
+    levels_independence: float = Field(0.0, ge=0, le=1)
+    levels_smoothing: int = Field(50, ge=0, le=1000, description="Frames averaged, avoids pumping")
+    # off, grayworld (automatic, per frame) or a color temperature in Kelvin to
+    # tint towards: lower = warmer, 6500 = neutral, higher = cooler.
+    white_balance: Literal["off", "grayworld"] | float = "off"
+    brightness: float = Field(0.0, ge=-1, le=1)
+    contrast: float = Field(1.0, ge=0, le=3)
+    gamma: float = Field(1.0, ge=0.1, le=3)
+    saturation: float = Field(1.0, ge=0, le=3)
+
+    @field_validator("white_balance", mode="before")
+    @classmethod
+    def _yaml_off(cls, value: object) -> object:
+        # YAML 1.1 reads an unquoted `off` as False.
+        return "off" if value is False else value
+
+    @field_validator("white_balance")
+    @classmethod
+    def _check_temperature(cls, value: str | float) -> str | float:
+        if isinstance(value, float | int) and not 1000 <= value <= 40000:
+            raise ValueError("a color temperature must be between 1000 and 40000 K")
+        return value
+
+    @field_validator("white_point")
+    @classmethod
+    def _check_points(cls, value: float, info) -> float:
+        black = info.data.get("black_point", 0.0)
+        if value <= black:
+            raise ValueError("white_point must be above black_point")
+        return value
+
+
 class DenoiseMethod(StrEnum):
     HQDN3D = "hqdn3d"
     NLMEANS = "nlmeans"
@@ -202,6 +255,7 @@ class PipelineConfig(_Model):
     deflicker: DeflickerConfig = Field(default_factory=DeflickerConfig)
     stabilize: StabilizeConfig = Field(default_factory=StabilizeConfig)
     denoise: DenoiseConfig = Field(default_factory=DenoiseConfig)
+    color: ColorConfig = Field(default_factory=ColorConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     encode: EncodeConfig = Field(default_factory=EncodeConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)

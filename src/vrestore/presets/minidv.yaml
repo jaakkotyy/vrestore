@@ -23,6 +23,12 @@ denoise:
   method: hqdn3d
   strength: light
 
+color:
+  enabled: false       # DV colors are usually fine; enable for under-exposed footage
+  auto_levels: true
+  levels_independence: 0.0
+  levels_strength: 0.4
+
 audio:
   keep: true
   sync: true

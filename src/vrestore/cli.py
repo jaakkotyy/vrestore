@@ -12,7 +12,15 @@ import typer
 from rich.console import Console
 
 from vrestore import __version__
-from vrestore.config import DenoiseMethod, ParitySetting, PipelineConfig, Quality, TimingMethod, VideoCodec
+from vrestore.config import (
+    ColorCast,
+    DenoiseMethod,
+    ParitySetting,
+    PipelineConfig,
+    Quality,
+    TimingMethod,
+    VideoCodec,
+)
 from vrestore.context import Context
 from vrestore.display import media_table, plan_table, presets_table
 from vrestore.errors import ConfigError, VRestoreError
@@ -71,6 +79,11 @@ def cli_overrides(
     speed_fix: TimingMethod | None = None,
     target_fps: str | None = None,
     stabilize: bool | None = None,
+    color: bool | None = None,
+    auto_levels: bool | None = None,
+    saturation: float | None = None,
+    white_balance: str | None = None,
+    cast: ColorCast | None = None,
 ) -> dict[str, Any]:
     """Translate CLI flags into a config override dict. Unset flags change nothing."""
     result: dict[str, Any] = {}
@@ -93,6 +106,25 @@ def cli_overrides(
         put("deflicker.enabled", deflicker)
     if stabilize is not None:
         put("stabilize.enabled", stabilize)
+    if color is not None:
+        put("color.enabled", color)
+    # Any specific color adjustment turns the color stage on.
+    if auto_levels is not None:
+        put("color", {"enabled": True, "auto_levels": auto_levels})
+    if saturation is not None:
+        put("color", {"enabled": True, "saturation": saturation})
+    if cast is not None:
+        put("color", {"enabled": True, "cast": cast.value})
+    if white_balance is not None:
+        choice = white_balance.strip().lower()
+        if choice not in ("off", "grayworld"):
+            try:
+                choice = float(choice.removesuffix("k"))
+            except ValueError:
+                raise ConfigError(
+                    f"--white-balance expects off, grayworld or a temperature like 5500, got '{white_balance}'"
+                ) from None
+        put("color", {"enabled": True, "white_balance": choice})
     if film_fps is not None:
         put("timing", {"enabled": True, "film_fps": film_fps})
     if speed_fix is not None:
@@ -210,6 +242,22 @@ def restore(
     stabilize: Annotated[
         bool | None, typer.Option("--stabilize/--no-stabilize", help="Two-pass vid.stab stabilization.")
     ] = None,
+    color: Annotated[
+        bool | None, typer.Option("--color/--no-color", help="Turn the preset's color correction on or off.")
+    ] = None,
+    auto_levels: Annotated[
+        bool | None, typer.Option("--auto-levels/--no-auto-levels", help="Stretch levels to the full range.")
+    ] = None,
+    saturation: Annotated[
+        float | None, typer.Option(min=0, max=3, help="Color saturation (1 = unchanged).")
+    ] = None,
+    white_balance: Annotated[
+        str | None,
+        typer.Option(metavar="off|grayworld|KELVIN", help="White balance; a temperature tints (lower = warmer)."),
+    ] = None,
+    cast: Annotated[
+        ColorCast | None, typer.Option(help="Remove a color cast, e.g. magenta for faded Ektachrome.")
+    ] = None,
     codec: Annotated[VideoCodec | None, typer.Option(help="Output video codec.")] = None,
     quality: Annotated[Quality | None, typer.Option(help="'best' = slower preset, lower CRF.")] = None,
     crf: Annotated[int | None, typer.Option(min=0, max=51, help="Override the encoder CRF.")] = None,
@@ -269,6 +317,11 @@ def restore(
                 speed_fix=speed_fix,
                 target_fps=target_fps,
                 stabilize=stabilize,
+                color=color,
+                auto_levels=auto_levels,
+                saturation=saturation,
+                white_balance=white_balance,
+                cast=cast,
             ),
             set_values=set_values or [],
             start=parse_time(start) if start else None,

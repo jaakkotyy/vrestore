@@ -41,6 +41,17 @@ denoise:
   method: nlmeans      # handles film grain better than hqdn3d; slower
   strength: medium
 
+color:
+  enabled: true
+  cast: magenta        # faded Ektachrome drifts towards magenta/red
+  cast_strength: 0.4   # 0-1; auto levels below also neutralizes what is left
+  auto_levels: true
+  levels_independence: 1.0   # per channel: restores faded dyes
+  levels_strength: 0.8
+  levels_smoothing: 50
+  white_balance: off   # off | grayworld | Kelvin (lower = warmer)
+  saturation: 1.1
+
 audio:
   keep: true
   sync: true

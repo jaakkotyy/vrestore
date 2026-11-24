@@ -66,6 +66,20 @@ def luma_averages(path: Path) -> list[float]:
     return [float(v) for v in re.findall(r"lavfi\.signalstats\.YAVG=([\d.]+)", proc.stderr)]
 
 
+def signal_stats(path: Path, keys=("YAVG", "UAVG", "VAVG", "YLOW", "YHIGH", "SATAVG")) -> dict[str, float]:
+    """signalstats values averaged over all frames (8-bit scale)."""
+    proc = subprocess.run(
+        [FFMPEG, "-hide_banner", "-nostdin", "-i", str(path), "-vf",
+         "format=yuv420p,signalstats,metadata=mode=print", "-an", "-f", "null", "-"],
+        check=True, capture_output=True, text=True,
+    )
+    result = {}
+    for key in keys:
+        values = [float(v) for v in re.findall(rf"signalstats\.{key}=([\d.]+)", proc.stderr)]
+        result[key] = sum(values) / len(values)
+    return result
+
+
 def run_cli(*args: str) -> str:
     result = CliRunner().invoke(app, [*args, "--ffmpeg", FFMPEG, "--ffprobe", FFPROBE])
     assert result.exit_code == 0, result.output

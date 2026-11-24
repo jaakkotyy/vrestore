@@ -35,13 +35,15 @@ def graph(plan) -> str:
 
 def test_vhs_plan_fuses_stages_into_one_graph():
     _, plan = plan_for("vhs")
-    assert [p.name for p in plan.stages] == ["deinterlace", "crop", "denoise", "audio"]
+    assert [p.name for p in plan.stages] == ["deinterlace", "crop", "denoise", "color", "audio"]
     assert len(plan.commands) == 1
     args = plan.commands[0].args
     assert graph(plan) == (
         "[0:v:0]bwdif=mode=send_field:parity=tff:deint=all,"
         "crop=w=720:h=566:x=0:y=0:exact=1,"
-        "hqdn3d=luma_spatial=4:chroma_spatial=6:luma_tmp=6:chroma_tmp=9[vout];"
+        "hqdn3d=luma_spatial=4:chroma_spatial=6:luma_tmp=6:chroma_tmp=9,"
+        "normalize=smoothing=50:independence=0:strength=0.6,"
+        "eq=saturation=1.1[vout];"
         "[0:a:0]aresample=async=1:first_pts=0[aout]"
     )
     assert args[args.index("-map") : args.index("-map") + 4] == ["-map", "[vout]", "-map", "[aout]"]
@@ -110,7 +112,7 @@ def test_vfr_input_gets_constant_rate_first():
 def test_film_retime_plan():
     _, plan = plan_for("film_super8", {"timing": {"enabled": True}}, interlaced=False, audio=True)
     names = [p.name for p in plan.stages]
-    assert names == ["timing", "crop", "deflicker", "stabilize", "denoise", "frame rate", "audio"]
+    assert names == ["timing", "crop", "deflicker", "stabilize", "denoise", "color", "frame rate", "audio"]
     video, audio = graph(plan).split(";")
     assert video.startswith("[0:v:0]settb=1/18,setpts=N,fps=18,")
     assert "deflicker=size=5:mode=am,vidstabtransform=" in video  # stabilize after deflicker, before denoise
@@ -143,7 +145,7 @@ def test_film_target_film_keeps_18fps():
 
 def test_required_filters_and_encoders():
     _, plan = plan_for("vhs", {"encode": {"codec": "h265"}})
-    assert plan.required_filters == {"bwdif", "crop", "cropdetect", "hqdn3d", "aresample"}
+    assert plan.required_filters == {"bwdif", "crop", "cropdetect", "hqdn3d", "normalize", "eq", "aresample"}
     assert plan.required_encoders == {"libx265", "aac"}
 
 

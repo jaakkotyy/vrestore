@@ -23,6 +23,13 @@ denoise:
   method: hqdn3d
   strength: light
 
+color:
+  enabled: true
+  auto_levels: true
+  levels_independence: 0.0
+  levels_strength: 0.5
+  saturation: 1.05
+
 audio:
   keep: true
   sync: true
