@@ -192,6 +192,38 @@ class DenoiseConfig(_Model):
     params: dict[str, float | int] = Field(default_factory=dict)
 
 
+class InterpolateMethod(StrEnum):
+    MINTERPOLATE = "minterpolate"  # FFmpeg's motion-compensated interpolation (CPU)
+    RIFE = "rife"  # rife-ncnn-vulkan: planned, see stages/interpolate.py
+
+
+class InterpolateConfig(_Model):
+    """Frame interpolation: makes new in-between frames instead of repeating them.
+
+    When enabled it also takes over the speed fix's conversion to the target
+    frame rate (film 18 fps -> 25/50 fps with real in-between frames).
+    """
+
+    enabled: bool = False
+    # "double" = twice the rate the video would otherwise end with (25p -> 50p,
+    # film 18 -> 25 -> 50), or an exact rate such as 50 or 59.94.
+    fps: Literal["double"] | float = "double"
+    method: InterpolateMethod = InterpolateMethod.MINTERPOLATE
+    # motion = motion-compensated (sharp, can warp at fast motion); blend =
+    # cross-fade between frames (fast, soft ghosting, never warps).
+    mode: Literal["motion", "blend"] = "motion"
+    # Scene-cut detection: at a cut, repeat a frame instead of morphing two
+    # shots into each other. Higher = fewer cuts detected; 0 = off.
+    scene_threshold: float = Field(10.0, ge=0, le=100)
+
+    @field_validator("fps")
+    @classmethod
+    def _check_fps(cls, value: str | float) -> str | float:
+        if isinstance(value, float | int) and not 1 <= value <= 240:
+            raise ValueError("fps must be between 1 and 240, or 'double'")
+        return value
+
+
 class UpscaleModel(StrEnum):
     ANIMEVIDEO_V3 = "realesr-animevideov3"  # fast (about 15 fps for SD at 2x on an RX 7800 XT)
     X4PLUS = "realesrgan-x4plus"  # general photos/video, more detail, about 25x slower
@@ -302,6 +334,7 @@ class PipelineConfig(_Model):
     stabilize: StabilizeConfig = Field(default_factory=StabilizeConfig)
     denoise: DenoiseConfig = Field(default_factory=DenoiseConfig)
     color: ColorConfig = Field(default_factory=ColorConfig)
+    interpolate: InterpolateConfig = Field(default_factory=InterpolateConfig)
     upscale: UpscaleConfig = Field(default_factory=UpscaleConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     encode: EncodeConfig = Field(default_factory=EncodeConfig)

@@ -16,6 +16,13 @@ denoise:
   method: hqdn3d       # hqdn3d (fast) | nlmeans (slower, better detail)
   strength: light      # light | medium | strong
 
+interpolate:
+  enabled: false       # --interpolate double (or 50) turns it on
+  fps: double          # double = 2x the final rate (25p -> 50p, film 18 -> 25 -> 50); or e.g. 50, 59.94
+  method: minterpolate # rife (GPU) is planned
+  mode: motion         # motion = sharp, motion-compensated; blend = soft cross-fade, never warps
+  scene_threshold: 10  # scene-cut detection; higher = fewer cuts found, 0 = off
+
 upscale:
   enabled: false       # --upscale 2 turns it on
   scale: 2             # 2 | 3 | 4

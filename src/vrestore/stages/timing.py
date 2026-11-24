@@ -80,12 +80,17 @@ class TimingStage(Stage):
 class FrameRateStage(Stage):
     """Converts to timing.target_fps by repeating frames.
 
-    Sits near the end of the pipeline; a later frame-interpolation stage will
-    take over this job when it is enabled.
+    Sits at the end of the pipeline, after the upscale, so only unique frames
+    are upscaled. When frame interpolation is enabled it takes over this job
+    (with real in-between frames) and this stage steps aside.
     """
 
     name = "frame rate"
     config: TimingConfig
+
+    def __init__(self, config: TimingConfig, interpolating: bool = False):
+        super().__init__(config)
+        self.interpolating = interpolating
 
     def target(self, ctx: Context) -> Fraction | None:
         target = self.config.target_fps
@@ -97,7 +102,7 @@ class FrameRateStage(Stage):
 
     def is_enabled(self, ctx: Context, fmt: StreamFormat) -> bool:
         target = self.target(ctx)
-        return self.config.enabled and target is not None and target != fmt.fps
+        return self.config.enabled and not self.interpolating and target is not None and target != fmt.fps
 
     def build_filters(self, ctx: Context, fmt: StreamFormat) -> list[Filter]:
         return [Filter("fps", self.target(ctx))]

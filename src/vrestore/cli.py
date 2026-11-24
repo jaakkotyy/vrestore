@@ -94,6 +94,8 @@ def cli_overrides(
     upscale_model: UpscaleModel | None = None,
     realesrgan: Path | None = None,
     chunk_frames: int | None = None,
+    interpolate: str | None = None,
+    interpolate_mode: str | None = None,
 ) -> dict[str, Any]:
     """Translate CLI flags into a config override dict. Unset flags change nothing."""
     result: dict[str, Any] = {}
@@ -186,6 +188,21 @@ def cli_overrides(
         put("audio.highpass", highpass or None)
     if lowpass is not None:
         put("audio.lowpass", lowpass or None)
+    if interpolate is not None:
+        choice = interpolate.strip().lower()
+        if choice == "off":
+            put("interpolate.enabled", False)
+        elif choice == "double":
+            put("interpolate", {"enabled": True, "fps": "double"})
+        else:
+            try:
+                put("interpolate", {"enabled": True, "fps": float(Fraction(choice))})
+            except (ValueError, ZeroDivisionError):
+                raise ConfigError(f"--interpolate expects off, double or a frame rate like 50, got '{interpolate}'") from None
+    if interpolate_mode is not None:
+        if interpolate_mode not in ("motion", "blend"):
+            raise ConfigError(f"--interpolate-mode expects motion or blend, got '{interpolate_mode}'")
+        put("interpolate", {"enabled": True, "mode": interpolate_mode})
     if upscale is not None:
         if upscale in (0, 1):
             put("upscale.enabled", False)
@@ -312,6 +329,17 @@ def restore(
     lowpass: Annotated[
         float | None, typer.Option(min=0, max=24000, help="Audio low-pass in Hz against hiss; 0 = off.")
     ] = None,
+    interpolate: Annotated[
+        str | None,
+        typer.Option(
+            metavar="off|double|FPS",
+            help="Make in-between frames: double the rate (25p -> 50p, film -> 50) or reach FPS.",
+        ),
+    ] = None,
+    interpolate_mode: Annotated[
+        str | None,
+        typer.Option(metavar="motion|blend", help="motion = sharp, motion-compensated; blend = soft cross-fade."),
+    ] = None,
     upscale: Annotated[
         int | None,
         typer.Option(min=0, max=4, metavar="2|3|4", help="Upscale with Real-ESRGAN by this factor (0 = off)."),
@@ -394,6 +422,8 @@ def restore(
                 upscale_model=upscale_model,
                 realesrgan=realesrgan,
                 chunk_frames=chunk_frames,
+                interpolate=interpolate,
+                interpolate_mode=interpolate_mode,
             ),
             set_values=set_values or [],
             start=parse_time(start) if start else None,

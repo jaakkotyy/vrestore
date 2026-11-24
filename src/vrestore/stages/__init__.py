@@ -11,6 +11,7 @@ from vrestore.stages.deflicker import DeflickerStage
 from vrestore.stages.deinterlace import DeinterlaceStage
 from vrestore.stages.denoise import DenoiseStage
 from vrestore.stages.encode import Encoder
+from vrestore.stages.interpolate import InterpolateStage, Interpolator
 from vrestore.stages.stabilize import StabilizeStage
 from vrestore.stages.timing import FrameRateStage, TimingStage
 from vrestore.stages.upscale import UpscaleStage
@@ -24,6 +25,8 @@ __all__ = [
     "DenoiseStage",
     "Encoder",
     "FrameRateStage",
+    "InterpolateStage",
+    "Interpolator",
     "Job",
     "StabilizeStage",
     "Stage",
@@ -36,10 +39,7 @@ __all__ = [
 
 
 def build_stages(config: PipelineConfig) -> list[Stage]:
-    """All stages in pipeline order. Disabled ones are skipped by the planner.
-
-    Still to come: interpolate (between upscale and frame rate).
-    """
+    """All stages in pipeline order. Disabled ones are skipped by the planner."""
     deinterlace = config.deinterlace
     timing = config.timing
     if timing.enabled and timing.method is TimingMethod.RETIME and deinterlace.mode is DeinterlaceMode.SEND_FIELD:
@@ -54,9 +54,12 @@ def build_stages(config: PipelineConfig) -> list[Stage]:
         StabilizeStage(config.stabilize),
         DenoiseStage(config.denoise),
         ColorStage(config.color),
-        # Denoise and color run before upscaling: on the small frames they are
-        # cheaper, and Real-ESRGAN would otherwise sharpen the noise.
+        # Interpolation and upscaling come after denoise and color: on clean,
+        # small frames they are cheaper, motion search is not fooled by noise,
+        # and Real-ESRGAN does not sharpen the noise. Interpolating before the
+        # upscale is ~2.6x faster than after (see stages/interpolate.py).
+        InterpolateStage(config.interpolate, config.timing),
         UpscaleStage(config.upscale, config.encode),
-        FrameRateStage(config.timing),
+        FrameRateStage(config.timing, interpolating=config.interpolate.enabled),
         AudioStage(config.audio),
     ]

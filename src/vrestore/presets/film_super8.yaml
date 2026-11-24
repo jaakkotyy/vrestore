@@ -52,6 +52,12 @@ color:
   white_balance: off   # off | grayworld | Kelvin (lower = warmer)
   saturation: 1.1
 
+# Turn on to replace the repeated frames of the 18 -> 25 fps conversion with
+# real in-between frames (smoother pans; can warp at fast motion).
+interpolate:
+  enabled: false
+  fps: double          # 18 fps film -> 25 -> 50 fps
+
 # Super 8 grain is detail Real-ESRGAN may smooth away; try a --preview first.
 upscale:
   enabled: false
