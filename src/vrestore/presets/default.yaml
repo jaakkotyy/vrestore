@@ -15,6 +15,8 @@ denoise:
   enabled: true
   method: hqdn3d       # hqdn3d (fast) | nlmeans (slower, better detail)
   strength: light      # light | medium | strong
+  device: auto         # nlmeans only: auto = GPU (Vulkan) if a test run works | cpu | vulkan
+  gpu: null            # Vulkan device index for nlmeans; null = FFmpeg's choice
 
 interpolate:
   enabled: false       # --interpolate double (or 50) turns it on

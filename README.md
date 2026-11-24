@@ -18,7 +18,7 @@ FFmpeg filters for that kind of footage:
 | Crop | Removes black capture borders and VHS head-switching noise | `cropdetect`, `crop` |
 | Deflicker | Evens out film brightness flicker | `deflicker` |
 | Stabilize | Smooths handheld shake and film gate weave (two passes) | `vid.stab` |
-| Denoise | Tape noise or film grain | `hqdn3d` (fast) or `nlmeans` (slow, keeps detail) |
+| Denoise | Tape noise or film grain | `hqdn3d` (fast) or `nlmeans` (keeps detail; on the GPU via Vulkan) |
 | Color | Auto levels, faded-film cast removal, white balance, saturation | `normalize`, `colorbalance`, `eq`, … |
 | Frame interpolation | Real in-between frames: 25p → 50p, 18 fps film → 50p | `minterpolate` |
 | Upscale | AI upscaling 2×/3×/4× on the GPU, in resumable chunks | Real-ESRGAN (ncnn-vulkan) |
@@ -56,8 +56,10 @@ for each run.
   vid.stab (the Windows "full" build has it).
 - **Optional, for `--upscale`: Real-ESRGAN ncnn-vulkan.** It runs on any GPU
   with Vulkan drivers: AMD, NVIDIA or Intel. It does **not** need CUDA or
-  PyTorch, so AMD Radeon cards work. Without a GPU, everything except
-  upscaling still works.
+  PyTorch, so AMD Radeon cards work.
+- **A GPU is optional.** Besides upscaling, the GPU also runs `nlmeans`
+  denoising (FFmpeg's `nlmeans_vulkan`), about 12× faster. Without a GPU,
+  everything except upscaling still works; `nlmeans` then runs on the CPU.
 
 vrestore is developed and tested on Windows 11 with FFmpeg 9.1 and an AMD
 Radeon RX 7800 XT. The code avoids Windows-only features and should run on
@@ -351,10 +353,26 @@ stabilization on with `--stabilize`; it is on in `film_super8`.
 ### Denoise
 
 - `hqdn3d` is fast and good for tape noise.
-- `nlmeans` keeps more detail and handles film grain better, but it is
-  much slower: about 9× slower than real time on 50p tape (see
-  [Speed](#speed-and-disk-space)). It is used by `film_super8`; choose it with
-  `--denoise-method nlmeans`.
+- `nlmeans` keeps more detail and handles film grain better. It is used by
+  `film_super8`; choose it with `--denoise-method nlmeans`.
+
+`nlmeans` runs on the GPU when it can, through FFmpeg's `nlmeans_vulkan`.
+- **Speed:** about 106 SD frames per second on an RX 7800 XT, against 8.9 on
+  the CPU.
+- **Quality:** it denoises as well as the CPU filter. On a test clip with
+  added noise it came 37.1 dB close to the clean original, against 34.8 dB
+  for the CPU filter. The two results are near-identical (43.7 dB apart
+  after the whole `film_super8` chain).
+- **`--denoise-device auto`** (the default) first does a tiny test run on the
+  GPU. If that fails (no Vulkan driver, an FFmpeg without `nlmeans_vulkan`),
+  `nlmeans` runs on the CPU and the log says why.
+- **`--denoise-device vulkan`** makes that an error instead.
+  `--denoise-device cpu` always uses the CPU.
+- **Which GPU:** `--set denoise.gpu=1` picks the Vulkan device. By default,
+  FFmpeg chooses.
+- The plan says "nlmeans on the GPU (Vulkan)" when it is used.
+
+`hqdn3d` always runs on the CPU; it is fast anyway.
 
 Strength is `--denoise off|light|medium|strong`. Fine-tune with, for
 example, `--set denoise.params.luma_tmp=4`.
@@ -482,17 +500,19 @@ per second; below 1 is slower than real time.
 | `vhs --quality best` (x264 preset slower) | 3.3× | 14 min |
 | `vhs --stabilize` | 2.6× | 18 min |
 | `minidv --interpolate double` (25p → 50p) | 0.9× | 50 min |
-| `film_super8` (deflicker, stabilize, nlmeans on 25p) | 0.33× | 2.3 h |
+| `film_super8` (deflicker, stabilize, nlmeans on the GPU, 25p) | 1.9× | 24 min |
+| `vhs --denoise-method nlmeans` (on the GPU, 50p) | 1.6× | 28 min |
+| `film_super8 --denoise-device cpu` | 0.33× | 2.3 h |
 | `vhs --upscale 2` (animevideov3, 50p) | 0.32× | 2.3 h |
-| `vhs --denoise-method nlmeans` (on 50p) | 0.11× | 7 h |
+| `vhs --denoise-method nlmeans --denoise-device cpu` (50p) | 0.11× | 7 h |
 
 - **Upscaling** is limited by the GPU: about 15.5 upscaled SD frames per
   second at 2×. Deinterlacing to 50p doubles the frames to upscale;
   `--single-rate` halves the time.
 - **`realesrgan-x4plus`** does 0.64 frames per second: a 45-minute tape at 50p
   takes about **2.5 days**. At 25p it is still more than a day.
-- **`nlmeans`** runs on the CPU and is the slowest filter. It is worth it for
-  film grain; for tape, `hqdn3d` is usually good enough.
+- **`nlmeans`** is 6–14× faster end to end on the GPU than on the CPU, where
+  it is by far the slowest filter.
 - **Motion interpolation** runs on the CPU at about 45 frames per second in
   SD, and about 10 in HD. That is why vrestore interpolates before the
   upscale, not after.
@@ -621,6 +641,7 @@ Run `restore --help` for the full list.
 | `--stabilize` / `--no-stabilize` | Two-pass stabilization |
 | `--denoise off\|light\|medium\|strong` | Denoise strength |
 | `--denoise-method hqdn3d\|nlmeans` | Fast / detail-preserving |
+| `--denoise-device auto\|cpu\|vulkan` | Where `nlmeans` runs (auto = GPU if it works) |
 | `--color` / `--no-color` | The preset's color correction |
 | `--auto-levels` / `--no-auto-levels` | Level stretching |
 | `--saturation N` | 0–3, 1 = unchanged |
@@ -660,6 +681,13 @@ or run without `--stabilize`.
 `models` folder sits next to `realesrgan-ncnn-vulkan.exe`; see
 [installation step 3](#3-real-esrgan-optional-for-upscaling). The error lists
 the models that are there.
+
+**"GPU denoising unavailable (…): nlmeans runs on the CPU"** — The test run
+of `nlmeans_vulkan` failed; the reason is in brackets.
+- Update the GPU driver.
+- Check that the FFmpeg build has the filter: `ffmpeg -filters` should list
+  `nlmeans_vulkan`.
+- `No such device` means the `denoise.gpu` index does not exist.
 
 **Real-ESRGAN fails or is very slow:**
 - Update the GPU driver.
@@ -742,9 +770,6 @@ Phase 1, the command-line tool described here, is complete. Planned next:
 - **RIFE frame interpolation** on the GPU (rife-ncnn-vulkan). It is sharper
   than `minterpolate` and warps less. The `interpolate.method: rife` setting
   is already reserved.
-- **GPU denoising** with FFmpeg's `nlmeans_vulkan`, which current FFmpeg
-  builds already include. It could take `nlmeans` from hours to minutes on
-  any Vulkan GPU.
 - **Face restoration** (GFPGAN/CodeFormer via ncnn or ONNX DirectML, without
   CUDA).
 - **Dust and scratch removal** for film.

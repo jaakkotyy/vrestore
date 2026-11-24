@@ -44,6 +44,15 @@ class Command:
         return display_command(self.args)
 
 
+VULKAN_DEVICE = "vk"
+
+
+def vulkan_device_args(index: int | None = None) -> list[str]:
+    """Global options that create a Vulkan device for hwupload / *_vulkan filters."""
+    spec = f"vulkan={VULKAN_DEVICE}" + (f":{index}" if index is not None else "")
+    return ["-init_hw_device", spec, "-filter_hw_device", VULKAN_DEVICE]
+
+
 def format_time(seconds: float) -> str:
     return f"{seconds:.3f}"
 
@@ -56,6 +65,7 @@ class FFmpegCommand:
         self.global_options = ["-hide_banner", "-nostdin", "-y"]
         self._inputs: list[list[str]] = []
         self._chains: list[str] = []
+        self.filter_names: set[str] = set()
         self._maps: list[str] = []
         self._output_options: list[str] = []
 
@@ -81,6 +91,7 @@ class FFmpegCommand:
         if not filters:
             raise ValueError("a filter chain needs at least one filter")
         self._chains.append(render_labeled_chain(inputs, filters, outputs))
+        self.filter_names |= {f.name for f in filters}
 
     def map(self, spec: str) -> None:
         self._maps += ["-map", spec]

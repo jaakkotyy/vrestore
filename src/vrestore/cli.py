@@ -14,6 +14,7 @@ from rich.console import Console
 from vrestore import __version__
 from vrestore.config import (
     ColorCast,
+    DenoiseDevice,
     DenoiseMethod,
     ParitySetting,
     PipelineConfig,
@@ -72,6 +73,7 @@ def cli_overrides(
     *,
     denoise: DenoiseLevel | None = None,
     denoise_method: DenoiseMethod | None = None,
+    denoise_device: DenoiseDevice | None = None,
     deinterlace: DeinterlaceChoice | None = None,
     single_rate: bool | None = None,
     field_order: ParitySetting | None = None,
@@ -166,6 +168,8 @@ def cli_overrides(
         put("denoise.strength", denoise.value)
     if denoise_method is not None:
         put("denoise.method", denoise_method.value)
+    if denoise_device is not None:
+        put("denoise.device", denoise_device.value)
     if deinterlace is DeinterlaceChoice.OFF:
         put("deinterlace.enabled", False)
     elif deinterlace is not None:
@@ -280,7 +284,12 @@ def restore(
         DenoiseLevel | None, typer.Option(help="Denoise strength, or 'off'.", case_sensitive=False)
     ] = None,
     denoise_method: Annotated[
-        DenoiseMethod | None, typer.Option(help="hqdn3d (fast) or nlmeans (slow, keeps detail).")
+        DenoiseMethod | None, typer.Option(help="hqdn3d (fast) or nlmeans (keeps detail; fast only on a GPU).")
+    ] = None,
+    denoise_device: Annotated[
+        DenoiseDevice | None,
+        typer.Option(help="Where nlmeans runs: auto = GPU (Vulkan) if it works, else CPU (~12x slower).",
+                     case_sensitive=False),
     ] = None,
     deinterlace: Annotated[
         DeinterlaceChoice | None,
@@ -420,6 +429,7 @@ def restore(
             overrides=cli_overrides(
                 denoise=denoise,
                 denoise_method=denoise_method,
+                denoise_device=denoise_device,
                 deinterlace=deinterlace,
                 single_rate=single_rate,
                 field_order=field_order,

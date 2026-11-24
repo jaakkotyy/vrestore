@@ -40,6 +40,7 @@ from vrestore.ffmpeg.command import Command, FFmpegCommand, display_command
 from vrestore.ffmpeg.filters import Filter, render_chain
 from vrestore.media import FieldOrder, StreamFormat, matrix_for_height
 from vrestore.stages.base import Stage, StageKind, VideoSource
+from vrestore.stages.denoise import add_vulkan_device
 from vrestore.stages.encode import Encoder
 from vrestore.tools import RealEsrgan
 
@@ -321,6 +322,7 @@ class UpscaleJob:
             Filter("format", "rgb24"),
         ]
         cmd.add_chain([f"{src}:v:0"], chain, ["vframes"])
+        add_vulkan_device(ctx, cmd)
         cmd.map("[vframes]")
         cmd.output_options("-an", "-sn", "-c:v", "png", "-compression_level", "1", "-f", "image2pipe")
         return cmd.build("-", description="Upscale: decode frames (vrestore splits them into chunks)")

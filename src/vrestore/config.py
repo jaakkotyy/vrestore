@@ -184,10 +184,20 @@ class DenoiseMethod(StrEnum):
     NLMEANS = "nlmeans"
 
 
+class DenoiseDevice(StrEnum):
+    AUTO = "auto"  # the GPU (Vulkan) when a quick test run works, else the CPU
+    CPU = "cpu"
+    VULKAN = "vulkan"  # the GPU, or an error
+
+
 class DenoiseConfig(_Model):
     enabled: bool = False
     method: DenoiseMethod = DenoiseMethod.HQDN3D
     strength: Strength = Strength.MEDIUM
+    # Where nlmeans runs: FFmpeg's nlmeans_vulkan is ~12x faster than the CPU
+    # filter and denoises about as well. hqdn3d always runs on the CPU.
+    device: DenoiseDevice = DenoiseDevice.AUTO
+    gpu: int | None = Field(None, ge=0, description="Vulkan device index; None = FFmpeg's choice")
     # Raw filter options merged over the strength table, e.g. {"chroma_spatial": 8}
     params: dict[str, float | int] = Field(default_factory=dict)
 

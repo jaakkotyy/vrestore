@@ -20,6 +20,7 @@ from vrestore.ffmpeg.filters import Filter
 from vrestore.media import StreamFormat
 from vrestore.preview import Preview, build_preview, find_font
 from vrestore.stages import Encoder, Job, Stage, StageKind, VideoSource, build_stages
+from vrestore.stages.denoise import add_vulkan_device
 from vrestore.stages.encode import check_container
 
 
@@ -192,6 +193,7 @@ def final_command(ctx: Context, plan: Plan) -> Command:
         else:
             cmd.map(f"{src}:a:0")
 
+    add_vulkan_device(ctx, cmd)
     cmd.output_options(*plan.encoder.output_args(plan.output_format, plan.output, plan.has_audio))
     cmd.output_options("-map_metadata", str(src))  # keep creation date and other tags
 

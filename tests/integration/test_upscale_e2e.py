@@ -105,6 +105,18 @@ def upscale_args(clip: Path, out: Path, exe: Path, *extra: str) -> list[str]:
 # --------------------------------------------------------------------------- engine
 
 
+def test_gpu_denoise_before_upscale(clip, fake_esrgan, esrgan_log, tmp_path):
+    from tests.integration.test_denoise_vulkan_e2e import VULKAN_PROBLEM
+
+    if VULKAN_PROBLEM is not None:
+        pytest.skip(f"nlmeans_vulkan unavailable: {VULKAN_PROBLEM}")
+    out = tmp_path / "denoised.mp4"
+    # The frame extraction for Real-ESRGAN runs nlmeans_vulkan, so it needs the device too.
+    run_cli(*upscale_args(clip, out, fake_esrgan, "--denoise", "medium", "--denoise-method", "nlmeans",
+                          "--denoise-device", "vulkan"))
+    assert count_frames(out) == FRAMES
+
+
 def test_preview_with_upscale(clip, fake_esrgan, esrgan_log, tmp_path):
     out = tmp_path / "preview.mp4"
     run_cli(*upscale_args(clip, out, fake_esrgan, "--preview", "1", "--duration", "2"))

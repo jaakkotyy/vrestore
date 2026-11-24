@@ -150,11 +150,37 @@ class FFmpegTools:
     version: tuple[int, int] | None = None
     _filters: set[str] | None = field(default=None, repr=False)
     _encoders: set[str] | None = field(default=None, repr=False)
+    _vulkan: dict[int | None, str | None] = field(default_factory=dict, repr=False)
 
     def filters(self) -> set[str]:
         if self._filters is None:
             self._filters = parse_filter_list(_run_text([self.ffmpeg, "-hide_banner", "-filters"]))
         return self._filters
+
+    def vulkan_problem(self, gpu: int | None = None) -> str | None:
+        """Why nlmeans_vulkan cannot run here, or None if a tiny test run works."""
+        needed = {"hwupload", "hwdownload", "nlmeans_vulkan"}
+        missing = sorted(needed - self.filters())
+        if missing:
+            return f"this FFmpeg build has no {', '.join(missing)}"
+        if gpu not in self._vulkan:
+            from vrestore.ffmpeg.command import vulkan_device_args  # local import: avoid a cycle
+
+            args = [
+                str(self.ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", *vulkan_device_args(gpu),
+                "-f", "lavfi", "-i", "testsrc2=size=64x64:duration=0.04",
+                "-vf", "format=yuv420p,hwupload,nlmeans_vulkan,hwdownload,format=yuv420p", "-f", "null", "-",
+            ]
+            try:
+                proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                      stdin=subprocess.DEVNULL, timeout=60)
+                lines = proc.stderr.strip().splitlines()
+                problem = None if proc.returncode == 0 else (lines[-1] if lines else f"exit code {proc.returncode}")
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                problem = str(exc)
+            log.debug("Vulkan test (gpu %s): %s", gpu, problem or "ok")
+            self._vulkan[gpu] = problem
+        return self._vulkan[gpu]
 
     def encoders(self) -> set[str]:
         if self._encoders is None:
