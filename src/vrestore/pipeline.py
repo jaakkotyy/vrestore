@@ -93,8 +93,8 @@ def build_plan(ctx: Context, output: Path, stages: list[Stage] | None = None) ->
             continue
         if ctx.tools is not None:
             ctx.tools.require(filters=stage.required_filters())
-        out = stage.output_format(ctx, fmt)
         if stage.kind is StageKind.EXTERNAL:
+            out = stage.output_format(ctx, fmt)
             job, source = stage.external_job(ctx, fmt, source, segment)
             jobs.append(job)
             planned.append(PlannedStage(stage, fmt, out, [], [], stage.describe(ctx, fmt)))
@@ -103,7 +103,9 @@ def build_plan(ctx: Context, output: Path, stages: list[Stage] | None = None) ->
             segment = []
             fmt = out
             continue
+        # Analysis first: what it finds (e.g. the crop box) decides the output format.
         stage.analyze(ctx, fmt, upstream)
+        out = stage.output_format(ctx, fmt)
         video = stage.build_filters(ctx, fmt)
         audio = stage.build_audio_filters(ctx, fmt)
         planned.append(PlannedStage(stage, fmt, out, video, audio, stage.describe(ctx, fmt)))

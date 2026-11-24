@@ -1,14 +1,752 @@
 # vrestore
 
-Restore and enhance digitized home videos: Super 8 film scans, VHS/Hi8 tape
-captures and MiniDV.
+Restore and enhance digitized home videos: Super 8 film scans, VHS / S-VHS,
+Hi8 / Video8 and MiniDV / Digital8 tape captures.
 
-> Work in progress. Step 1 is done: probe + interlace detection, deinterlace,
-> denoise, encode, audio sync, `--dry-run`. The full README with installation
-> and usage comes at the end of phase 1.
+```powershell
+restore tape.avi -o tape.mp4 --preset vhs --upscale 2 --denoise medium
+```
+
+vrestore is a command-line tool. It reads a capture, works out what it is
+(interlaced or not, field order, black borders, audio), and builds a chain of
+FFmpeg filters for that kind of footage:
+
+| Stage | What it does | Tool |
+|---|---|---|
+| Deinterlace | Turns 50i/60i tape into smooth 50p/60p (or 25p/30p) | FFmpeg `bwdif` |
+| Film speed fix | Plays 18 fps film at its real speed, or removes the doubled frames of a projector capture | `setpts`, `mpdecimate` |
+| Crop | Removes black capture borders and VHS head-switching noise | `cropdetect`, `crop` |
+| Deflicker | Evens out film brightness flicker | `deflicker` |
+| Stabilize | Smooths handheld shake and film gate weave (two passes) | `vid.stab` |
+| Denoise | Tape noise or film grain | `hqdn3d` (fast) or `nlmeans` (slow, keeps detail) |
+| Color | Auto levels, faded-film cast removal, white balance, saturation | `normalize`, `colorbalance`, `eq`, … |
+| Frame interpolation | Real in-between frames: 25p → 50p, 18 fps film → 50p | `minterpolate` |
+| Upscale | AI upscaling 2×/3×/4× on the GPU, in resumable chunks | Real-ESRGAN (ncnn-vulkan) |
+| Audio | Keeps tape audio in sync, removes hum and hiss, normalizes loudness | `aresample`, `afftdn`, `loudnorm` |
+| Encode | H.264 or H.265 in MP4, MKV or MOV | `libx264`, `libx265` |
+
+It also has a side-by-side **preview** (`--preview 1:30`), a **dry run** that
+prints every FFmpeg command without running it, progress bars, and a log file
+for each run.
+
+---
+
+## Contents
+
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Presets](#presets)
+- [Recommended workflow](#recommended-workflow)
+- [The stages in detail](#the-stages-in-detail)
+- [Speed and disk space](#speed-and-disk-space)
+- [Configuration](#configuration)
+- [Long runs, interruptions and temporary files](#long-runs-interruptions-and-temporary-files)
+- [Command reference](#command-reference)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [Roadmap](#roadmap)
+
+---
+
+## Requirements
+
+- **Python 3.11** or newer.
+- **FFmpeg 6.1** or newer, with `ffprobe`. Stabilization needs a build with
+  vid.stab (the Windows "full" build has it).
+- **Optional, for `--upscale`: Real-ESRGAN ncnn-vulkan.** It runs on any GPU
+  with Vulkan drivers: AMD, NVIDIA or Intel. It does **not** need CUDA or
+  PyTorch, so AMD Radeon cards work. Without a GPU, everything except
+  upscaling still works.
+
+vrestore is developed and tested on Windows 11 with FFmpeg 9.1 and an AMD
+Radeon RX 7800 XT. The code avoids Windows-only features and should run on
+Linux and macOS, but it has not been tested there.
+
+## Installation
+
+### 1. vrestore
+
+In the vrestore folder (the one with `pyproject.toml`):
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\restore.exe input.avi -o output.mp4 --preset vhs --denoise medium
+.\.venv\Scripts\python.exe -m pip install -e .
 ```
+
+This installs the `restore` command into the virtual environment, as
+`.\.venv\Scripts\restore.exe`. Either run it with that path, or activate the
+environment first (`.\.venv\Scripts\Activate.ps1`) and type `restore`.
+
+On Linux and macOS: `python3 -m venv .venv`, `.venv/bin/pip install -e .`,
+then `.venv/bin/restore`.
+
+### 2. FFmpeg
+
+**Windows:**
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+This is the "full" build, which includes vid.stab. Open a **new** terminal
+afterwards, so that `ffmpeg` is on the PATH.
+
+**Linux:** `sudo apt install ffmpeg` (or your distribution's package).
+**macOS:** `brew install ffmpeg`.
+
+Check that the build has everything vrestore uses:
+
+```powershell
+ffmpeg -hide_banner -filters | Select-String "bwdif|vidstab|nlmeans|minterpolate|loudnorm|afftdn|drawtext"
+```
+
+On Linux or macOS, use `grep -E` instead of `Select-String`. vrestore also
+checks this itself before a run, and names any filter that is missing.
+
+If FFmpeg is not on the PATH, point to it with any of these:
+- `--ffmpeg C:\tools\ffmpeg\bin` (a file or a folder)
+- the `VRESTORE_FFMPEG` environment variable
+- `tools: {ffmpeg: ...}` in the [user config file](#configuration)
+
+`ffprobe` is looked for next to `ffmpeg` first.
+
+### 3. Real-ESRGAN (optional, for upscaling)
+
+Use the **ncnn-vulkan** release, not the Python/PyTorch version of
+Real-ESRGAN: the PyTorch version needs an NVIDIA card (CUDA).
+
+1. Download `realesrgan-ncnn-vulkan-20220424-windows.zip` (about 45 MB) from
+   the [Real-ESRGAN v0.2.5.0 release](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0).
+   There are `-ubuntu` and `-macos` zips too.
+2. Unzip it into `%LOCALAPPDATA%\vrestore\tools\realesrgan`. The folder must
+   contain `realesrgan-ncnn-vulkan.exe` with the `models` folder next to it:
+
+   ```
+   %LOCALAPPDATA%\vrestore\tools\realesrgan\
+       realesrgan-ncnn-vulkan.exe
+       vcomp140.dll ...
+       models\
+           realesr-animevideov3-x2.bin / .param
+           realesr-animevideov3-x3.bin / .param
+           realesr-animevideov3-x4.bin / .param
+           realesrgan-x4plus.bin / .param
+           realesrgan-x4plus-anime.bin / .param
+   ```
+
+vrestore finds it there automatically. To keep it somewhere else, use
+`--realesrgan PATH`, the `VRESTORE_REALESRGAN` environment variable, or
+`tools: {realesrgan: PATH}` in the user config file. vrestore searches in
+this order: configured path, environment variable, the folder above, PATH.
+
+On Linux and macOS, the default folder is `~/.local/share/vrestore/tools/realesrgan`
+and `~/Library/Application Support/vrestore/tools/realesrgan`.
+
+Real-ESRGAN picks a GPU by itself. In a PC that also has integrated graphics,
+check that it uses the graphics card: the log file of an upscaling run shows
+the device, for example `[0 AMD Radeon RX 7800 XT]`. Choose another one with
+`--set upscale.gpu=1`.
+
+### 4. Check the installation
+
+```powershell
+restore --version
+restore --list-presets
+restore "C:\Videos\tape.avi" --info
+```
+
+`--info` shows what the file contains: codec, size, frame rate, pixel aspect,
+audio, and whether the picture is really interlaced. vrestore measures that
+with FFmpeg's `idet`, because the file's own flag is often wrong.
+
+---
+
+## Quick start
+
+```powershell
+# A VHS capture: deinterlace to 50p, crop, denoise, color, clean up the audio
+restore tape.avi -o tape.mp4 --preset vhs
+
+# The same, upscaled 2x with Real-ESRGAN
+restore tape.avi -o tape.mp4 --preset vhs --upscale 2
+
+# A Super 8 scan made frame by frame at 25 fps from 18 fps film
+restore reel1.avi -o reel1.mp4 --preset film_super8 --film-fps 18
+
+# Look at 10 seconds from 1:30 first, original and restored side by side
+restore tape.avi --preset vhs --upscale 2 --preview 1:30
+
+# Print the plan and the FFmpeg commands, without running anything
+restore tape.avi -o tape.mp4 --preset vhs --dry-run
+```
+
+Each run prints a **processing plan** before it starts. It lists every stage
+that runs, its settings, and the picture format after it. This one is for a 45-second
+PAL capture:
+
+```
+Processing plan
+┌─────────────┬───────────────────────────────────────┬─────────────────────────────┐
+│ Stage       │ Settings                              │ Output                      │
+├─────────────┼───────────────────────────────────────┼─────────────────────────────┤
+│ input       │                                       │ 720x576 @ 25 fps, SAR 16:15 │
+│ deinterlace │ bwdif, double rate, field order auto  │ 720x576 @ 50 fps, SAR 16:15 │
+│             │ -> 50 fps                             │                             │
+│ crop        │ 706x564+10+0 (auto + edges)           │ 706x564 @ 50 fps, SAR 16:15 │
+│ denoise     │ hqdn3d, medium                        │ 706x564 @ 50 fps, SAR 16:15 │
+│ color       │ auto levels linked (0.6), saturation  │ 706x564 @ 50 fps, SAR 16:15 │
+│             │ 1.1                                   │                             │
+│ upscale     │ Real-ESRGAN realesr-animevideov3 2x,  │ 1506x1128 @ 50 fps          │
+│             │ square pixels, BT601 -> BT709, chunks │                             │
+│             │ of 500, ~2252 frames, roughly 2 min   │                             │
+│             │ on a fast GPU                         │                             │
+│ audio       │ aac 44100 Hz, timestamp sync, band    │                             │
+│             │ 70-12000 Hz, denoise medium, loudness │                             │
+│             │ -> -16 LUFS (measured at run time)    │                             │
+│ encode      │ libx264 CRF 18, preset veryfast,      │ tape.mp4                    │
+│             │ yuv420p                               │                             │
+└─────────────┴───────────────────────────────────────┴─────────────────────────────┘
+```
+
+The output is written to `tape.partial.mp4` first, and renamed to `tape.mp4`
+only when encoding succeeded. A half-finished file never looks finished.
+
+---
+
+## Presets
+
+| Preset | For | Deinterlace | Crop | Denoise | Color | Audio |
+|---|---|---|---|---|---|---|
+| `default` | Unknown footage | if detected | off | hqdn3d light | off | sync only |
+| `vhs` | VHS, S-VHS | 50i → 50p | auto + 10 lines at the bottom | hqdn3d medium | levels, saturation 1.1 | 70–12000 Hz, denoise medium, loudness |
+| `hi8` | Hi8, Video8 | 50i → 50p | auto + 8 lines at the bottom | hqdn3d light | levels, saturation 1.05 | 50–15000 Hz, denoise light, loudness |
+| `minidv` | MiniDV, Digital8 | 50i → 50p | auto | hqdn3d light | off | high-pass 40 Hz, loudness |
+| `film_super8` | Super 8 / 8 mm scans | if detected | auto | nlmeans medium | magenta cast removal, per-channel levels | 80–10000 Hz, denoise medium, loudness |
+
+`film_super8` also turns on deflicker and stabilization. Upscaling,
+interpolation and the film speed fix are off in every preset: turn them on
+with `--upscale`, `--interpolate` and `--film-fps`.
+
+Any flag overrides the preset: `--preset vhs --denoise light --no-color`.
+The full list of settings, with comments, is in
+[`src/vrestore/presets/default.yaml`](src/vrestore/presets/default.yaml).
+To make your own preset, see [Configuration](#configuration).
+
+---
+
+## Recommended workflow
+
+1. **Look at the file:** `restore tape.avi --info`.
+2. **Preview a difficult part:** one with motion, faces, dark areas or a
+   scene cut.
+
+   ```powershell
+   restore tape.avi --preset vhs --upscale 2 --preview 12:40
+   ```
+
+   This writes `tape-preview-12-40.mp4` next to the input: 10 seconds, the
+   original on the left and the restored version on the right. Change
+   settings and preview again; earlier previews are kept (`-2`, `-3`, …), so
+   you can compare them.
+3. **Check the plan** of the full run with `--dry-run`, especially the time
+   estimate on the upscale row.
+4. **Run it.** If it is interrupted, run the same command again with `-y`;
+   see [Long runs](#long-runs-interruptions-and-temporary-files).
+
+### About the preview
+
+- The clip is 10 seconds; change it with `--duration 30`.
+- The output name can be given with `-o` as usual.
+- The original side is shown the way a player would show it:
+  - deinterlaced if the source is interlaced;
+  - at the same speed and frame rate as the restored side;
+  - scaled to the same height with the right aspect ratio.
+- Cropping is not copied to the original side, so you can see what was cut
+  off.
+- Crop detection, stabilization and loudness are measured on the preview
+  clip only. The full run measures the whole file, so it can differ slightly.
+- The labels need a font. vrestore uses Arial or Segoe UI on Windows and
+  DejaVu Sans on Linux. You can choose a different one with
+  `--set preview.font=C:/Windows/Fonts/calibri.ttf`, or turn them off with
+  `--set preview.labels=false`.
+
+---
+
+## The stages in detail
+
+The stages always run in this order: deinterlace, film speed fix, crop,
+deflicker, stabilize, denoise, color, interpolate, upscale, frame rate,
+audio, encode. A stage that has nothing to do is skipped and does not show
+up in the plan.
+
+### Deinterlace
+
+Tape is interlaced: each frame holds two half-pictures (fields) taken 1/50 s
+apart. vrestore uses `bwdif`:
+
+- `send_field` (the preset default) makes one frame per field, so 25i becomes
+  50p and motion stays as smooth as on a TV.
+- `--single-rate` makes 25p instead. Files are smaller and upscaling is twice
+  as fast, but motion is less fluid.
+
+`--deinterlace auto` (the default) only deinterlaces when `idet` finds
+interlacing. Use `on` to force it, or `off` to keep the video interlaced; it
+is then encoded as interlaced H.264. `--field-order tff|bff` overrides the
+detected field order. DV is normally bottom field first, most analog
+captures top field first.
+
+### Film speed fix
+
+Super 8 is usually shot at 18 fps (some at 16 or 24). Transfers often get this
+wrong in one of two ways:
+
+- **`--speed-fix retime`** (the default): a frame-by-frame scanner saved every
+  film frame as one video frame at 25 or 30 fps, so the film plays too fast.
+  vrestore re-times the frames to the film rate, and the video gets longer.
+  The audio, if any, is slowed down to match, keeping its pitch.
+- **`--speed-fix decimate`**: a camcorder filmed a projector, so the speed is
+  right but film frames appear twice. The duplicates are dropped.
+
+Turn it on with `--film-fps 18`. `--target-fps` sets the output rate:
+- `source` (the default) gives 25 fps again, by repeating frames;
+- `film` keeps 18 fps;
+- or give a number.
+
+Stabilization, denoising and upscaling run on the unique film frames only,
+before any frames are repeated. Combined with `--interpolate double`, the
+repeated frames are replaced by real in-between frames (18 → 50 fps).
+
+### Crop
+
+Finds the black borders of the capture with `cropdetect` at several points
+in the file, then adds fixed edges. The VHS preset removes 10 lines at the
+bottom, where head-switching noise appears.
+
+| Setting | Effect |
+|---|---|
+| `--crop auto` | Detect borders, plus the preset's edges |
+| `--crop off` | No cropping |
+| `--crop 704:560:8:4` | An exact W:H:X:Y box |
+| `--set crop.bottom=12` | Change an edge |
+| `--set crop.fill=pad` | Put black borders back to the original size |
+| `--set crop.fill=scale` | Stretch back to the original size |
+
+### Deflicker
+
+Evens out the brightness pumping of film (`deflicker`, 5-frame average).
+It is on in `film_super8`; turn it on or off with `--deflicker` /
+`--no-deflicker`.
+
+### Stabilize
+
+Two-pass `vid.stab`: first the camera motion is analyzed, then the picture is
+moved against the shake.
+- `optzoom` zooms in just enough to hide the moving borders.
+- `--set stabilize.smoothing=20` gives a smoother, floatier result.
+- `--set stabilize.tripod=true` locks the picture to the first frame.
+
+The analysis is saved, so a repeated or interrupted run skips it. Turn
+stabilization on with `--stabilize`; it is on in `film_super8`.
+
+### Denoise
+
+- `hqdn3d` is fast and good for tape noise.
+- `nlmeans` keeps more detail and handles film grain better, but it is
+  much slower: about 9× slower than real time on 50p tape (see
+  [Speed](#speed-and-disk-space)). It is used by `film_super8`; choose it with
+  `--denoise-method nlmeans`.
+
+Strength is `--denoise off|light|medium|strong`. Fine-tune with, for
+example, `--set denoise.params.luma_tmp=4`.
+
+Do not over-denoise before upscaling. Real-ESRGAN invents texture on top of
+very smooth pictures, and faces can start to look painted.
+
+### Color
+
+| Flag | Effect |
+|---|---|
+| `--auto-levels` | Stretches dull, low-contrast pictures to the full range, averaged over time so the picture does not pump. The tape presets keep the color channels linked, which fixes contrast but keeps the color balance. `film_super8` stretches each channel on its own, which brings faded dyes back. |
+| `--cast magenta` | Removes the magenta/red drift of faded Ektachrome. Also `red`, `green`, `blue`. |
+| `--white-balance grayworld` | Automatic white balance. |
+| `--white-balance 5500` | A color temperature in Kelvin; lower is warmer. |
+| `--saturation 1.2` | Color strength (1 = unchanged). |
+| `--no-color` | Turns off the preset's color correction. |
+
+Black and white points, brightness, contrast and gamma are under `color.` in
+the preset files.
+
+### Frame interpolation
+
+`--interpolate double` makes real in-between frames with motion-compensated
+`minterpolate`, instead of repeating frames:
+- 25p becomes 50p;
+- with the film speed fix, 18 fps film becomes 50 fps;
+- `--interpolate 59.94` sets an exact rate.
+
+Scene cuts are detected, so two shots are never morphed into each other.
+
+On a test pan, the made-up frames came out at 34 dB PSNR against the real
+frames, compared with 25 dB for repeated frames.
+
+**Interpolation can warp.** Fast motion, rain, fences and objects crossing
+each other can turn into wobbly smears. Always `--preview` a busy part
+first. `--interpolate-mode blend` cross-fades instead: it is softer but never
+warps.
+
+Interpolating already-deinterlaced 50p tape to 100p is rarely worth it.
+vrestore warns above 60 fps.
+
+### Upscale (Real-ESRGAN)
+
+`--upscale 2|3|4` runs Real-ESRGAN on the GPU. Three models are available:
+
+| `--upscale-model` | Scales | Speed (SD, RX 7800 XT) | Character |
+|---|---|---|---|
+| `realesr-animevideov3` (default) | 2, 3, 4 | 15.5 frames/s at 2× | Fast. Clean and a little smooth; good for tape. |
+| `realesrgan-x4plus` | 4 | 0.64 frames/s | More detail and texture. About **25× slower**. |
+| `realesrgan-x4plus-anime` | 4 | 1.95 frames/s | For drawn/animated material. |
+
+The 4×-only models run at 4× and are then scaled down to the requested
+factor.
+
+**How it works:**
+1. FFmpeg decodes the video through the stages before the upscale, and writes
+   PNG frames in chunks of 500 (`--chunk-frames`).
+2. Real-ESRGAN upscales one chunk while the previous one is encoded to a
+   near-lossless intermediate.
+3. The final pass joins the intermediates and adds the audio.
+
+Finished chunks are recorded, so an interrupted upscale continues where it
+stopped (see [Long runs](#long-runs-interruptions-and-temporary-files)).
+
+**Things to know:**
+
+- **Pixels are made square.** SD video has non-square pixels (PAL 720×576 is
+  shown 768 wide). The upscaled output gets square pixels and the right
+  shape on every player. Turn this off with `--set upscale.square_pixels=false`.
+- **HD color tags are added.** Output 720 lines or taller is converted to the
+  BT.709 color matrix and tagged as such, so colors do not shift on HD
+  players.
+- **GPU memory:** if Real-ESRGAN runs out of GPU memory, lower the tile size
+  with `--set upscale.tile=256`.
+- **Picking a GPU:** use `--set upscale.gpu=0` (or 1, …).
+- **Choosing a factor:**
+  - VHS is soft, and 2× is plenty: 4× only adds invented detail.
+  - MiniDV upscales well.
+  - Super 8 grain can be smoothed away, so preview first.
+
+### Audio
+
+The audio is always taken straight from the source and processed in the
+final pass:
+
+- **Sync:** `aresample=async=1` absorbs the drift and gaps typical of tape
+  captures, so lips stay in sync. This is on in every preset.
+- **High-pass / low-pass:** removes hum and rumble below, and hiss above,
+  what the tape can carry. Use `--highpass 70` and `--lowpass 12000`; `0`
+  turns either off.
+- **`--audio-denoise light|medium|strong`:** FFT noise reduction (`afftdn`)
+  that adapts to the noise floor.
+- **`--loudnorm`:** two-pass EBU R128 normalization to `--target-lufs`
+  (default −16, a common level for online video) with a −1.5 dBTP peak
+  ceiling. The loudness is measured first, then applied in one linear gain,
+  so quiet and loud scenes keep their balance. A silent track (most Super 8)
+  is detected and left alone.
+- **`--no-audio`:** drops the track.
+
+### Encode
+
+| Option | Values |
+|---|---|
+| `--codec` | `h264` (default, plays everywhere) or `h265` (smaller files, tagged `hvc1` so Apple devices play it) |
+| `--quality standard` | x264 CRF 18, preset veryfast |
+| `--quality best` | x264 CRF 16, preset slower; with x265, CRF 18 in 10-bit |
+| `--crf` / `--encoder-preset` | Override either value |
+| Audio | AAC 192 kbit/s (256 with `--quality best`); FLAC/ALAC/PCM with `--set encode.audio_codec=flac` in MKV |
+
+The output type follows the file name: `.mp4`, `.m4v`, `.mov` or `.mkv`.
+Metadata such as the creation date is copied from the source.
+
+---
+
+## Speed and disk space
+
+Measured on a 20-second PAL clip (720×576, 25 fps) on a Ryzen 7 9800X3D
+with a Radeon RX 7800 XT. "× real time" means how many seconds of video are done
+per second; below 1 is slower than real time.
+
+| Run | × real time | 45-min tape |
+|---|---|---|
+| `vhs` (deinterlace to 50p, crop, hqdn3d, color, audio) | 5.0× | 9 min |
+| `vhs --quality best` (x264 preset slower) | 3.3× | 14 min |
+| `vhs --stabilize` | 2.6× | 18 min |
+| `minidv --interpolate double` (25p → 50p) | 0.9× | 50 min |
+| `film_super8` (deflicker, stabilize, nlmeans on 25p) | 0.33× | 2.3 h |
+| `vhs --upscale 2` (animevideov3, 50p) | 0.32× | 2.3 h |
+| `vhs --denoise-method nlmeans` (on 50p) | 0.11× | 7 h |
+
+- **Upscaling** is limited by the GPU: about 15.5 upscaled SD frames per
+  second at 2×. Deinterlacing to 50p doubles the frames to upscale;
+  `--single-rate` halves the time.
+- **`realesrgan-x4plus`** does 0.64 frames per second: a 45-minute tape at 50p
+  takes about **2.5 days**. At 25p it is still more than a day.
+- **`nlmeans`** runs on the CPU and is the slowest filter. It is worth it for
+  film grain; for tape, `hqdn3d` is usually good enough.
+- **Motion interpolation** runs on the CPU at about 45 frames per second in
+  SD, and about 10 in HD. That is why vrestore interpolates before the
+  upscale, not after.
+
+The plan table shows a time estimate for the upscale before anything runs.
+
+**Temporary disk space for upscaling:** about two chunks of input and output
+PNG frames at a time.
+
+| Upscale | Temporary space |
+|---|---|
+| SD at 2× | about 2.7 GB |
+| SD at 4× | about 8.6 GB |
+
+Use `--chunk-frames 200` for less, or `--work-dir D:\temp` for a bigger
+drive. vrestore warns before it starts if there is not enough room for the
+frames.
+
+The upscaled chunks are kept as near-lossless video (H.264 CRF 10) until the
+final pass. At 2× from 50p SD, that is about 3 MB per second of video: roughly
+8 GB for a 45-minute tape, on top of the finished file (about 2.3 GB).
+
+---
+
+## Configuration
+
+Settings come from four layers; each one overrides the one before:
+
+1. **The preset** (`--preset vhs`, or a path: `--preset C:\my\tape.yaml`).
+2. **The user config file**:
+   - Windows: `%LOCALAPPDATA%\vrestore\config.yaml`
+   - Linux: `~/.config/vrestore/config.yaml`
+   - macOS: `~/Library/Application Support/vrestore/config.yaml`
+
+   It applies to every run, so it is a good place for tool paths and
+   personal defaults.
+3. **Flags** such as `--denoise light`.
+4. **`--set KEY=VALUE`** for any setting, for example
+   `--set stabilize.smoothing=20` or `--set encode.tune=grain`.
+   It can be given several times.
+
+Example `config.yaml`:
+
+```yaml
+tools:
+  ffmpeg: C:\tools\ffmpeg\bin\ffmpeg.exe
+  realesrgan: D:\AI\realesrgan
+encode:
+  codec: h265
+upscale:
+  gpu: 0
+```
+
+**Your own presets:** put a `.yaml` file in the `presets` folder next to
+`config.yaml` (`%LOCALAPPDATA%\vrestore\presets\`). It shows up in
+`--list-presets`. A preset with the same name as a built-in one replaces it.
+Start from a copy of a built-in preset in
+[`src/vrestore/presets/`](src/vrestore/presets/).
+
+Every setting is checked before a run starts. A typo or an out-of-range
+value gives an error that names the setting and the file it came from.
+
+---
+
+## Long runs, interruptions and temporary files
+
+- **Temporary files** go to `.vrestore-work\<output name>\` next to the output,
+  or to `--work-dir`. They are deleted after a successful run, unless you use
+  `--keep-temp`.
+- **Interrupting** a run (Ctrl+C, a crash, a power cut) keeps the temporary
+  files. Run the **same command** again, adding `-y` if needed, and vrestore
+  reuses what is finished:
+  - upscaled chunks: only the remaining frames are upscaled;
+  - the stabilization analysis;
+  - the loudness measurement.
+
+  Results are only reused if they would come out the same: a changed
+  setting, input file or time range starts that part again.
+- **The log** of each run is written next to the output, as
+  `<output>.restore.log`. It holds every FFmpeg command and FFmpeg's own
+  messages, even without `--verbose`. Change its location with `--log-file`.
+- **Part of a file:** `--start 1:30 --duration 60` processes one minute.
+- **Exit codes:** 0 = success, 1 = error (the message says what to do),
+  130 = interrupted.
+
+---
+
+## Command reference
+
+```
+restore INPUT [-o OUTPUT] [options]
+```
+
+Times are given in seconds (`90`) or as `[HH:]MM:SS` (`1:30`, `1:02:03.5`).
+Run `restore --help` for the full list.
+
+**General**
+
+| Option | |
+|---|---|
+| `-o, --output PATH` | Output file: `.mp4`, `.mkv`, `.mov`, `.m4v` |
+| `-p, --preset NAME\|FILE` | Preset (default `default`) |
+| `--preview TIME` | Side-by-side clip from TIME (10 s or `--duration`) |
+| `--start TIME`, `--duration TIME` | Process only part of the input |
+| `--dry-run` | Print the plan and FFmpeg commands, run nothing |
+| `--info` | Show what the input contains |
+| `--list-presets` | List presets |
+| `--set KEY=VALUE` | Override any setting (repeatable) |
+| `-y, --overwrite` | Replace an existing output |
+| `-v, --verbose` | Debug output and FFmpeg's log on screen |
+| `--log-file PATH`, `--work-dir PATH`, `--keep-temp` | Log and temporary files |
+| `--ffmpeg PATH`, `--ffprobe PATH`, `--realesrgan PATH` | Tool locations (file or folder) |
+
+**Picture**
+
+| Option | |
+|---|---|
+| `--deinterlace auto\|on\|off` | Deinterlace when detected / always / never |
+| `--single-rate` / `--double-rate` | 25p/30p instead of 50p/60p |
+| `--field-order auto\|tff\|bff` | Override the detected field order |
+| `--film-fps FPS` | Film speed fix: the rate the film was shot at |
+| `--speed-fix retime\|decimate` | Frame-by-frame scan / projector capture |
+| `--target-fps source\|film\|FPS` | Output rate after the speed fix |
+| `--crop auto\|off\|W:H:X:Y` | Border cropping |
+| `--deflicker` / `--no-deflicker` | Film flicker removal |
+| `--stabilize` / `--no-stabilize` | Two-pass stabilization |
+| `--denoise off\|light\|medium\|strong` | Denoise strength |
+| `--denoise-method hqdn3d\|nlmeans` | Fast / detail-preserving |
+| `--color` / `--no-color` | The preset's color correction |
+| `--auto-levels` / `--no-auto-levels` | Level stretching |
+| `--saturation N` | 0–3, 1 = unchanged |
+| `--white-balance off\|grayworld\|KELVIN` | White balance |
+| `--cast none\|magenta\|red\|green\|blue` | Color cast removal |
+| `--interpolate off\|double\|FPS` | Frame interpolation |
+| `--interpolate-mode motion\|blend` | Sharp but may warp / soft, never warps |
+| `--upscale 0\|2\|3\|4` | Real-ESRGAN factor |
+| `--upscale-model NAME` | `realesr-animevideov3`, `realesrgan-x4plus`, `realesrgan-x4plus-anime` |
+| `--chunk-frames N` | Frames per upscale chunk |
+
+**Audio and encoding**
+
+| Option | |
+|---|---|
+| `--no-audio` | Drop the audio |
+| `--audio-denoise off\|light\|medium\|strong` | Audio noise reduction |
+| `--loudnorm` / `--no-loudnorm` | EBU R128 normalization |
+| `--target-lufs N` | Loudness target (default −16) |
+| `--highpass HZ`, `--lowpass HZ` | Band limits; 0 = off |
+| `--codec h264\|h265` | Video codec |
+| `--quality standard\|best` | Encoder quality level |
+| `--crf N`, `--encoder-preset NAME` | x264/x265 overrides |
+
+---
+
+## Troubleshooting
+
+**"FFmpeg (ffmpeg.exe) was not found on PATH"** — Open a new terminal after installing FFmpeg, so the
+PATH is updated. Otherwise use `--ffmpeg PATH`.
+
+**"Your FFmpeg build … is missing: filters: vidstabdetect, vidstabtransform"** —
+The FFmpeg build lacks vid.stab. Install the full build (`winget install Gyan.FFmpeg`),
+or run without `--stabilize`.
+
+**"Real-ESRGAN … not found"** or **"model … not found"** — Check that the
+`models` folder sits next to `realesrgan-ncnn-vulkan.exe`; see
+[installation step 3](#3-real-esrgan-optional-for-upscaling). The error lists
+the models that are there.
+
+**Real-ESRGAN fails or is very slow:**
+- Update the GPU driver.
+- Check in the log which GPU it used; integrated graphics are slow. Pick the
+  graphics card with `--set upscale.gpu=0` or `1`.
+- Lower the tile size with `--set upscale.tile=256` if the GPU runs out of
+  memory.
+
+**The picture looks combed (horizontal lines on motion)** — Interlacing was
+not detected. Use `--deinterlace on`. If the motion then jitters back and
+forth, the field order is wrong: try `--field-order bff`.
+
+**"Combing without a consistent field order"** — `idet` found combing but no
+clear field order. This is typical of noisy or progressive footage: it is
+treated as progressive. Override with `--deinterlace on`.
+
+**The film plays too fast** — Use `--film-fps 18` (or 16/24). If every frame
+appears twice, add `--speed-fix decimate`.
+
+**Faces look waxy after upscaling** — Lower `--denoise`, or try
+`--upscale-model realesrgan-x4plus` (slow). Upscaling cannot recover detail
+that was never recorded.
+
+**Wobbly shapes after `--interpolate`** — Use `--interpolate-mode blend` or
+leave interpolation off.
+
+**Audio and video drift apart** — `audio.sync` is on by default. Check the log
+for warnings, and compare against `--set audio.sync=false`.
+
+**"… already exists. Use --overwrite (-y) to replace it."** — Add `-y`. Previews never overwrite; they
+get a new name.
+
+For anything else, run with `-v` and read the `.restore.log` next to the
+output. It has the exact FFmpeg commands, which you can run by hand.
+
+---
+
+## Development
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+- **Unit tests** (`tests/unit`) check planning, filter graphs, the CLI and the
+  chunk engine without running FFmpeg.
+- **Integration tests** (`tests/integration`, marked `integration`) generate
+  test clips and run the real FFmpeg. They check the results: frame counts,
+  durations, A/V sync, color, loudness, PSNR of interpolated frames, the
+  sync of the two preview halves, and resuming after a simulated crash.
+  - They are skipped if `ffmpeg` and `ffprobe` are not on the PATH. Point to
+    them with `VRESTORE_FFMPEG` / `VRESTORE_FFPROBE`.
+  - Upscaling tests use a stand-in for Real-ESRGAN
+    (`tests/integration/fake_esrgan.py`), so they need no GPU. One test uses
+    the real binary when it is installed.
+- Run only the fast tests with `pytest -m "not integration"`.
+
+**Code layout** (`src/vrestore`):
+
+| Module | Role |
+|---|---|
+| `cli.py` | Flags → config overrides, runs the pipeline |
+| `config.py` | All settings (Pydantic models) |
+| `presets.py`, `presets/*.yaml` | Preset loading and merging |
+| `probe.py`, `media.py` | ffprobe + idet analysis; the `StreamFormat` passed between stages |
+| `stages/` | One module per stage. A stage reports its output format and returns FFmpeg filters, or, for Real-ESRGAN, a job that runs outside the filtergraph. |
+| `pipeline.py` | Fuses the stages into FFmpeg commands, and runs jobs and commands |
+| `chunks.py` | PNG stream splitting, the chunk manifest, concat lists |
+| `preview.py` | The side-by-side preview |
+| `ffmpeg/` | Command building, filtergraph escaping, a runner with progress parsing |
+
+---
+
+## Roadmap
+
+Phase 1, the command-line tool described here, is complete. Planned next:
+
+- **Automatic format detection:** suggest the preset from the file
+  (DV codec → `minidv`, 18 fps cadence → film, and so on).
+- **RIFE frame interpolation** on the GPU (rife-ncnn-vulkan). It is sharper
+  than `minterpolate` and warps less. The `interpolate.method: rife` setting
+  is already reserved.
+- **GPU denoising** with FFmpeg's `nlmeans_vulkan`, which current FFmpeg
+  builds already include. It could take `nlmeans` from hours to minutes on
+  any Vulkan GPU.
+- **Face restoration** (GFPGAN/CodeFormer via ncnn or ONNX DirectML, without
+  CUDA).
+- **Dust and scratch removal** for film.
+- **Colorization** of black-and-white footage.
+- **A graphical interface** with the preview built in.

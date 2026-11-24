@@ -220,3 +220,27 @@ def test_cli_target_fps():
     assert cli_overrides(target_fps="30000/1001")["timing"]["target_fps"] == pytest.approx(29.97, abs=0.001)
     with pytest.raises(ConfigError):
         cli_overrides(target_fps="fast")
+
+
+def test_planned_format_after_crop_uses_the_detected_borders():
+    # Regression: the planner asked for the output format before the analysis
+    # ran, so later stages (upscale geometry, preview, encode) saw the frame
+    # cropped by the manual edges only.
+    from pathlib import Path
+
+    from tests.conftest import preset_config
+    from vrestore.pipeline import build_plan
+    from vrestore.tools import RealEsrgan
+
+    detect = "[Parsed_cropdetect_0 @ 0] x1:10 x2:715 y1:0 y2:575 w:706 h:576 x:10 y:0 pts:0 t:0 crop=706:576:10:0\n"
+    ctx = make_context(preset_config("vhs", {"upscale": {"enabled": True}}), FakeRunner(detect), interlaced=False)
+    ctx.workdir = Path("work")
+    ctx.realesrgan = RealEsrgan(Path("realesrgan-ncnn-vulkan.exe"), Path("models"))
+    plan = build_plan(ctx, Path("out.mp4"))
+    crop = next(p for p in plan.stages if p.name == "crop")
+    assert crop.summary.startswith("706x566+10+0")  # detected sides, plus 10 lines at the bottom
+    assert (crop.fmt_out.width, crop.fmt_out.height) == (706, 566)
+    upscale = next(p for p in plan.stages if p.name == "upscale")
+    assert (upscale.fmt_in.width, upscale.fmt_in.height) == (706, 566)
+    # 706 * 16/15 * 2 = 1506 wide: square pixels, right shape
+    assert (plan.output_format.width, plan.output_format.height) == (1506, 1132)
