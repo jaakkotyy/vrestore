@@ -195,6 +195,20 @@ class DenoiseConfig(_Model):
 class AudioConfig(_Model):
     keep: bool = True
     sync: bool = True  # aresample=async=1 absorbs drift and gaps typical of tape captures
+    # Cleanup, applied in this order before any tempo change and normalization.
+    highpass: float | None = Field(None, ge=10, le=1000, description="Hz; removes rumble and hum")
+    lowpass: float | None = Field(None, ge=1000, le=24000, description="Hz; removes hiss above the tape's range")
+    denoise: Strength | None = None  # afftdn strength; None/off = no denoising
+    # Two-pass EBU R128 loudness normalization (loudnorm, linear mode).
+    loudness: bool = False
+    target_lufs: float = Field(-16.0, ge=-70, le=-5, description="Integrated loudness target")
+    true_peak: float = Field(-1.5, ge=-9, le=0, description="dBTP ceiling")
+    lra: float = Field(11.0, ge=1, le=50, description="Loudness range target")
+
+    @field_validator("denoise", mode="before")
+    @classmethod
+    def _off_means_none(cls, value: object) -> object:
+        return None if value is False or value == "off" else value
 
 
 class VideoCodec(StrEnum):

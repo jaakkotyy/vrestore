@@ -19,6 +19,13 @@ denoise:
 audio:
   keep: true
   sync: true           # resample against timestamps to keep tape audio in sync
+  highpass: null       # Hz, e.g. 60 to remove rumble/hum
+  lowpass: null        # Hz, e.g. 12000 to cut hiss
+  denoise: off         # off | light | medium | strong (afftdn)
+  loudness: false      # two-pass EBU R128 normalization
+  target_lufs: -16
+  true_peak: -1.5
+  lra: 11
 
 encode:
   codec: h264          # h264 | h265

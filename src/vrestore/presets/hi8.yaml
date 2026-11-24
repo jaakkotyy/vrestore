@@ -33,6 +33,11 @@ color:
 audio:
   keep: true
   sync: true
+  highpass: 50
+  lowpass: 15000       # AFM audio reaches higher than VHS linear tracks
+  denoise: light
+  loudness: true
+  target_lufs: -16
 
 encode:
   codec: h264

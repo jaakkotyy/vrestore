@@ -48,14 +48,15 @@ class Runner:
             raise CommandError(cmd.description, cmd.display(), proc.returncode, _tail(proc.stderr))
         return proc
 
-    def run(self, cmd: Command) -> None:
+    def run(self, cmd: Command) -> str:
+        """Run a processing command. Returns its stderr if cmd.keep_output, else ''."""
         raise NotImplementedError
 
 
 class SubprocessRunner(Runner):
     """Runs commands, feeding FFmpeg's -progress output into the reporter."""
 
-    def run(self, cmd: Command) -> None:
+    def run(self, cmd: Command) -> str:
         args = list(cmd.args)
         if cmd.progress:
             args[1:1] = ["-progress", "pipe:1", "-nostats"]
@@ -63,6 +64,7 @@ class SubprocessRunner(Runner):
         self.log.debug("$ %s", display_command(args))
 
         tail: deque[str] = deque(maxlen=TAIL_LINES)
+        kept: list[str] = []
         ffmpeg_log = logging.getLogger("vrestore.ffmpeg")
 
         def drain(stream: IO[str]) -> None:
@@ -70,6 +72,8 @@ class SubprocessRunner(Runner):
                 line = line.rstrip()
                 if line:
                     tail.append(line)
+                    if cmd.keep_output:
+                        kept.append(line)
                     ffmpeg_log.debug("%s", line)
 
         with self.reporter.task(cmd.description, total=cmd.duration) as update:
@@ -110,6 +114,7 @@ class SubprocessRunner(Runner):
 
             if returncode != 0:
                 raise CommandError(cmd.description, display_command(args), returncode, list(tail))
+        return "\n".join(kept)
 
 
 def parse_progress_line(line: str) -> float | None:
@@ -136,9 +141,10 @@ class DryRunRunner(Runner):
         self.out = out
         self.commands: list[Command] = []
 
-    def run(self, cmd: Command) -> None:
+    def run(self, cmd: Command) -> str:
         self.commands.append(cmd)
         self.log.debug("[dry-run] %s", cmd.display())
         out = self.out or sys.stdout
         out.write(f"# {cmd.description}\n{cmd.display()}\n\n")
         out.flush()
+        return ""

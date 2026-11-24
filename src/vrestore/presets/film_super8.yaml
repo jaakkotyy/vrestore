@@ -55,6 +55,13 @@ color:
 audio:
   keep: true
   sync: true
+  # Most Super 8 is silent (the track is then skipped automatically). Sound
+  # film's magnetic stripe is narrow and noisy, hence the tight band.
+  highpass: 80
+  lowpass: 10000
+  denoise: medium
+  loudness: true
+  target_lufs: -16
 
 encode:
   codec: h264

@@ -38,6 +38,7 @@ class Command:
     description: str
     duration: float | None = None  # output duration in seconds, for progress
     progress: bool = True  # True for ffmpeg commands that accept -progress
+    keep_output: bool = False  # Runner.run returns the full stderr (e.g. loudnorm's JSON report)
 
     def display(self) -> str:
         return display_command(self.args)

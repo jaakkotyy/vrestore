@@ -44,7 +44,9 @@ def test_vhs_plan_fuses_stages_into_one_graph():
         "hqdn3d=luma_spatial=4:chroma_spatial=6:luma_tmp=6:chroma_tmp=9,"
         "normalize=smoothing=50:independence=0:strength=0.6,"
         "eq=saturation=1.1[vout];"
-        "[0:a:0]aresample=async=1:first_pts=0[aout]"
+        "[0:a:0]aresample=async=1:first_pts=0,highpass=f=70,lowpass=f=12000,afftdn=nr=12:nf=-45:tn=1,"
+        # dry run: placeholder measurements (the measure pass did not run)
+        "loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=-16:measured_TP=-1.5:measured_LRA=11:measured_thresh=-26:offset=0:linear=true,aresample=48000[aout]"
     )
     assert args[args.index("-map") : args.index("-map") + 4] == ["-map", "[vout]", "-map", "[aout]"]
     assert arg_after(args, "-c:v") == "libx264"
@@ -118,7 +120,9 @@ def test_film_retime_plan():
     assert "deflicker=size=5:mode=am,vidstabtransform=" in video  # stabilize after deflicker, before denoise
     assert video.endswith(",fps=25[vout]")  # back to the file's rate at the very end
     assert "deflicker=size=5:mode=am" in video
-    assert audio == "[0:a:0]aresample=async=1:first_pts=0,atempo=0.72[aout]"
+    # tempo is applied before loudnorm, so the measurement sees the final audio
+    assert audio.startswith("[0:a:0]aresample=async=1:first_pts=0,highpass=f=80,lowpass=f=10000,afftdn=")
+    assert ",atempo=0.72,loudnorm=" in audio
     # 60 s of 25 fps scan = 1500 film frames = 83.3 s at 18 fps
     assert plan.commands[0].duration == pytest.approx(60 / 0.72)
     assert plan.output_format.fps == 25
@@ -145,7 +149,10 @@ def test_film_target_film_keeps_18fps():
 
 def test_required_filters_and_encoders():
     _, plan = plan_for("vhs", {"encode": {"codec": "h265"}})
-    assert plan.required_filters == {"bwdif", "crop", "cropdetect", "hqdn3d", "normalize", "eq", "aresample"}
+    assert plan.required_filters == {
+        "bwdif", "crop", "cropdetect", "hqdn3d", "normalize", "eq",
+        "aresample", "highpass", "lowpass", "afftdn", "loudnorm",
+    }
     assert plan.required_encoders == {"libx265", "aac"}
 
 

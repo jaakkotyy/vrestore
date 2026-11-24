@@ -34,6 +34,11 @@ color:
 audio:
   keep: true
   sync: true
+  highpass: 70         # mains hum harmonics and handling rumble
+  lowpass: 12000       # VHS linear audio carries little above ~10 kHz; above is hiss
+  denoise: medium
+  loudness: true
+  target_lufs: -16
 
 encode:
   codec: h264

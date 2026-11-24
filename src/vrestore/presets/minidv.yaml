@@ -32,6 +32,10 @@ color:
 audio:
   keep: true
   sync: true
+  highpass: 40         # digital audio is clean; only remove wind/handling rumble
+  denoise: off
+  loudness: true
+  target_lufs: -16
 
 encode:
   codec: h264

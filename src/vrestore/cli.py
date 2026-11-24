@@ -84,6 +84,11 @@ def cli_overrides(
     saturation: float | None = None,
     white_balance: str | None = None,
     cast: ColorCast | None = None,
+    audio_denoise: DenoiseLevel | None = None,
+    loudnorm: bool | None = None,
+    target_lufs: float | None = None,
+    highpass: float | None = None,
+    lowpass: float | None = None,
 ) -> dict[str, Any]:
     """Translate CLI flags into a config override dict. Unset flags change nothing."""
     result: dict[str, Any] = {}
@@ -165,6 +170,17 @@ def cli_overrides(
         put("encode.preset", encoder_preset)
     if no_audio:
         put("audio.keep", False)
+    if audio_denoise is not None:
+        put("audio.denoise", None if audio_denoise is DenoiseLevel.OFF else audio_denoise.value)
+    if loudnorm is not None:
+        put("audio.loudness", loudnorm)
+    if target_lufs is not None:
+        put("audio", {"loudness": True, "target_lufs": target_lufs})
+    # 0 turns a band filter off.
+    if highpass is not None:
+        put("audio.highpass", highpass or None)
+    if lowpass is not None:
+        put("audio.lowpass", lowpass or None)
     if ffmpeg is not None:
         put("tools.ffmpeg", str(ffmpeg))
     if ffprobe is not None:
@@ -263,6 +279,21 @@ def restore(
     crf: Annotated[int | None, typer.Option(min=0, max=51, help="Override the encoder CRF.")] = None,
     encoder_preset: Annotated[str | None, typer.Option(help="x264/x265 preset, e.g. veryfast, slow.")] = None,
     no_audio: Annotated[bool, typer.Option("--no-audio", help="Drop the audio track.")] = False,
+    audio_denoise: Annotated[
+        DenoiseLevel | None, typer.Option(help="Audio noise reduction (afftdn), or 'off'.", case_sensitive=False)
+    ] = None,
+    loudnorm: Annotated[
+        bool | None, typer.Option("--loudnorm/--no-loudnorm", help="Two-pass EBU R128 loudness normalization.")
+    ] = None,
+    target_lufs: Annotated[
+        float | None, typer.Option(min=-70, max=-5, help="Loudness target (turns --loudnorm on). Default -16.")
+    ] = None,
+    highpass: Annotated[
+        float | None, typer.Option(min=0, max=1000, help="Audio high-pass in Hz against rumble/hum; 0 = off.")
+    ] = None,
+    lowpass: Annotated[
+        float | None, typer.Option(min=0, max=24000, help="Audio low-pass in Hz against hiss; 0 = off.")
+    ] = None,
     start: Annotated[str | None, typer.Option(help="Start at this time (90 or 1:30).")] = None,
     duration: Annotated[str | None, typer.Option(help="Process only this long (seconds or MM:SS).")] = None,
     set_values: Annotated[
@@ -322,6 +353,11 @@ def restore(
                 saturation=saturation,
                 white_balance=white_balance,
                 cast=cast,
+                audio_denoise=audio_denoise,
+                loudnorm=loudnorm,
+                target_lufs=target_lufs,
+                highpass=highpass,
+                lowpass=lowpass,
             ),
             set_values=set_values or [],
             start=parse_time(start) if start else None,
