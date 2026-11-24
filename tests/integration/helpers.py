@@ -84,3 +84,8 @@ def run_cli(*args: str) -> str:
     result = CliRunner().invoke(app, [*args, "--ffmpeg", FFMPEG, "--ffprobe", FFPROBE])
     assert result.exit_code == 0, result.output
     return result.output
+
+
+def invoke_cli(*args: str):
+    """Like run_cli, but returns the Click result without asserting success."""
+    return CliRunner().invoke(app, [*args, "--ffmpeg", FFMPEG, "--ffprobe", FFPROBE])

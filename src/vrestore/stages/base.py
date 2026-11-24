@@ -9,9 +9,10 @@ split the pipeline into separate segments.
 from __future__ import annotations
 
 from abc import ABC
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from vrestore.ffmpeg.filters import Filter
 from vrestore.media import StreamFormat
@@ -20,11 +21,42 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from vrestore.context import Context
+    from vrestore.ffmpeg.command import Command
 
 
 class StageKind(Enum):
     FILTER = "filter"
     EXTERNAL = "external"
+
+
+@dataclass
+class VideoSource:
+    """Where a pipeline segment reads its video: the input file, or the output
+    of an EXTERNAL stage (e.g. a concat list of upscaled chunks)."""
+
+    path: Path
+    input_options: list[str] = field(default_factory=list)  # e.g. ["-f", "concat", "-safe", "0"]
+    start: float | None = None
+    duration: float | None = None
+    # Filters every reader of this source applies first (e.g. rebuilding exact timestamps).
+    filters: list[Filter] = field(default_factory=list)
+    is_original: bool = True
+
+
+class Job(Protocol):
+    """Work an EXTERNAL stage does before the final FFmpeg pass."""
+
+    description: str
+
+    def run(self, ctx: Context) -> None: ...
+
+    def dry_run_commands(self, ctx: Context) -> list[Command]:
+        """The commands a run would use, for --dry-run (examples for per-chunk ones)."""
+        ...
+
+    def required_filters(self) -> set[str]: ...
+
+    def required_encoders(self) -> set[str]: ...
 
 
 class Stage(ABC):
@@ -61,8 +93,11 @@ class Stage(ABC):
         """The stream format this stage produces."""
         return fmt
 
-    def run(self, src: Path, dst: Path, ctx: Context, fmt: StreamFormat) -> None:
-        """Process src into dst. Only EXTERNAL stages implement this."""
+    def external_job(
+        self, ctx: Context, fmt: StreamFormat, source: VideoSource, filters: list[Filter]
+    ) -> tuple[Job, VideoSource]:
+        """EXTERNAL stages only: a job that reads `source` through `filters` (the
+        FILTER stages since the previous segment), and the source it produces."""
         raise NotImplementedError(f"{self.name} is not an external stage")
 
     def describe(self, ctx: Context, fmt: StreamFormat) -> str:

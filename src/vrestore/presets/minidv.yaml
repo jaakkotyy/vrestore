@@ -29,6 +29,12 @@ color:
   levels_independence: 0.0
   levels_strength: 0.4
 
+# MiniDV is clean digital video and upscales well.
+upscale:
+  enabled: false
+  scale: 2
+  model: realesr-animevideov3
+
 audio:
   keep: true
   sync: true

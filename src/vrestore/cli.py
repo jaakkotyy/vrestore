@@ -19,11 +19,12 @@ from vrestore.config import (
     PipelineConfig,
     Quality,
     TimingMethod,
+    UpscaleModel,
     VideoCodec,
 )
 from vrestore.context import Context
 from vrestore.display import media_table, plan_table, presets_table
-from vrestore.errors import ConfigError, VRestoreError
+from vrestore.errors import ConfigError, ToolNotFoundError, VRestoreError
 from vrestore.ffmpeg.runner import DryRunRunner, SubprocessRunner
 from vrestore.logging_setup import setup_logging
 from vrestore.pipeline import build_plan, execute
@@ -31,7 +32,7 @@ from vrestore.presets import build_config, deep_merge, list_presets, load_yaml, 
 from vrestore.probe import probe
 from vrestore.progress import RichReporter
 from vrestore.stages.encode import check_container
-from vrestore.tools import resolve_ffmpeg
+from vrestore.tools import RealEsrgan, resolve_ffmpeg, resolve_realesrgan
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich")
 
@@ -89,6 +90,10 @@ def cli_overrides(
     target_lufs: float | None = None,
     highpass: float | None = None,
     lowpass: float | None = None,
+    upscale: int | None = None,
+    upscale_model: UpscaleModel | None = None,
+    realesrgan: Path | None = None,
+    chunk_frames: int | None = None,
 ) -> dict[str, Any]:
     """Translate CLI flags into a config override dict. Unset flags change nothing."""
     result: dict[str, Any] = {}
@@ -181,6 +186,19 @@ def cli_overrides(
         put("audio.highpass", highpass or None)
     if lowpass is not None:
         put("audio.lowpass", lowpass or None)
+    if upscale is not None:
+        if upscale in (0, 1):
+            put("upscale.enabled", False)
+        elif upscale in (2, 3, 4):
+            put("upscale", {"enabled": True, "scale": upscale})
+        else:
+            raise ConfigError(f"--upscale expects 2, 3 or 4 (0 = off), got {upscale}")
+    if upscale_model is not None:
+        put("upscale.model", upscale_model.value)
+    if chunk_frames is not None:
+        put("upscale.chunk_frames", chunk_frames)
+    if realesrgan is not None:
+        put("tools.realesrgan", str(realesrgan))
     if ffmpeg is not None:
         put("tools.ffmpeg", str(ffmpeg))
     if ffprobe is not None:
@@ -294,6 +312,20 @@ def restore(
     lowpass: Annotated[
         float | None, typer.Option(min=0, max=24000, help="Audio low-pass in Hz against hiss; 0 = off.")
     ] = None,
+    upscale: Annotated[
+        int | None,
+        typer.Option(min=0, max=4, metavar="2|3|4", help="Upscale with Real-ESRGAN by this factor (0 = off)."),
+    ] = None,
+    upscale_model: Annotated[
+        UpscaleModel | None,
+        typer.Option(help="realesr-animevideov3 = fast; realesrgan-x4plus = more detail, ~25x slower."),
+    ] = None,
+    chunk_frames: Annotated[
+        int | None, typer.Option(min=10, help="Frames per upscale chunk (temporary disk use scales with it).")
+    ] = None,
+    realesrgan: Annotated[
+        Path | None, typer.Option(help="Path to realesrgan-ncnn-vulkan (file or folder).")
+    ] = None,
     start: Annotated[str | None, typer.Option(help="Start at this time (90 or 1:30).")] = None,
     duration: Annotated[str | None, typer.Option(help="Process only this long (seconds or MM:SS).")] = None,
     set_values: Annotated[
@@ -358,6 +390,10 @@ def restore(
                 target_lufs=target_lufs,
                 highpass=highpass,
                 lowpass=lowpass,
+                upscale=upscale,
+                upscale_model=upscale_model,
+                realesrgan=realesrgan,
+                chunk_frames=chunk_frames,
             ),
             set_values=set_values or [],
             start=parse_time(start) if start else None,
@@ -444,6 +480,8 @@ def _run(
             duration=duration,
             log=log,
         )
+        if config.upscale.enabled:
+            ctx.realesrgan = find_realesrgan(config, dry_run, log)
         plan = build_plan(ctx, output)
         console.print(plan_table(plan))
         execute(ctx, plan)
@@ -453,6 +491,21 @@ def _run(
         log.info("Done: %s", output)
         if log_file:
             log.info("Log: %s", log_file)
+
+
+def find_realesrgan(config: PipelineConfig, dry_run: bool, log) -> RealEsrgan | None:
+    """Locate Real-ESRGAN and the chosen model. A dry run only warns when it is missing."""
+    from vrestore.stages.upscale import UpscaleStage
+
+    try:
+        esrgan = resolve_realesrgan(config.tools)
+        esrgan.require_model(UpscaleStage(config.upscale).model_file)
+        return esrgan
+    except ToolNotFoundError as exc:
+        if not dry_run:
+            raise
+        log.warning("%s", exc)
+        return None
 
 
 def main() -> None:

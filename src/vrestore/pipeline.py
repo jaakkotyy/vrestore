@@ -1,9 +1,11 @@
 """Turning the configured stages into FFmpeg commands, and running them.
 
 Planning walks the stages in order, threading a StreamFormat through them.
-Consecutive FILTER stages are fused into one filtergraph. EXTERNAL stages
-(added later: upscale, RIFE interpolation) will split the run into segments
-with lossless intermediates between them.
+Consecutive FILTER stages are fused into one filtergraph. An EXTERNAL stage
+(Real-ESRGAN; later RIFE) splits the run into segments: it becomes a job that
+reads the source through the filters before it, and the stages after it read
+the job's output instead. Audio is always taken from the source in the final
+pass, so it never goes through the intermediates.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from vrestore.context import Context
 from vrestore.ffmpeg.command import Command, FFmpegCommand
 from vrestore.ffmpeg.filters import Filter
 from vrestore.media import StreamFormat
-from vrestore.stages import Encoder, Stage, StageKind, build_stages
+from vrestore.stages import Encoder, Job, Stage, StageKind, VideoSource, build_stages
 from vrestore.stages.encode import check_container
 
 
@@ -43,6 +45,9 @@ class Plan:
     stages: list[PlannedStage]
     encoder: Encoder
     pre_filters: list[Filter] = field(default_factory=list)  # e.g. VFR -> CFR, applied before all stages
+    video_source: VideoSource | None = None  # what the final pass reads video from
+    final_filters: list[Filter] = field(default_factory=list)  # video filters of the final pass
+    jobs: list[Job] = field(default_factory=list)  # EXTERNAL stage work, run before the commands
     commands: list[Command] = field(default_factory=list)
     required_filters: set[str] = field(default_factory=set)
     required_encoders: set[str] = field(default_factory=set)
@@ -53,7 +58,8 @@ class Plan:
 
     @property
     def video_filters(self) -> list[Filter]:
-        return self.pre_filters + [f for p in self.stages for f in p.video_filters]
+        """Video filters of the final FFmpeg pass."""
+        return self.final_filters
 
     @property
     def audio_filters(self) -> list[Filter]:
@@ -75,21 +81,32 @@ def build_plan(ctx: Context, output: Path, stages: list[Stage] | None = None) ->
         pre.append(Filter("fps", fmt.fps))
 
     planned: list[PlannedStage] = []
-    upstream: list[Filter] = list(pre)
+    jobs: list[Job] = []
+    source = VideoSource(ctx.media.path, start=ctx.start, duration=ctx.duration)
+    upstream: list[Filter] = list(pre)  # everything since the source file (for analysis passes)
+    segment: list[Filter] = list(pre)  # filters since the current source
     for stage in stages if stages is not None else build_stages(ctx.config):
         if not stage.is_enabled(ctx, fmt):
             ctx.log.debug("Stage %s skipped", stage.name)
             continue
-        if stage.kind is StageKind.EXTERNAL:
-            raise NotImplementedError(f"external stage '{stage.name}' is not supported yet")
         if ctx.tools is not None:
             ctx.tools.require(filters=stage.required_filters())
+        out = stage.output_format(ctx, fmt)
+        if stage.kind is StageKind.EXTERNAL:
+            job, source = stage.external_job(ctx, fmt, source, segment)
+            jobs.append(job)
+            planned.append(PlannedStage(stage, fmt, out, [], [], stage.describe(ctx, fmt)))
+            # Analysis passes of later stages would have to read the job's
+            # output; none needs to yet, so all of them stay before EXTERNAL stages.
+            segment = []
+            fmt = out
+            continue
         stage.analyze(ctx, fmt, upstream)
         video = stage.build_filters(ctx, fmt)
         audio = stage.build_audio_filters(ctx, fmt)
-        out = stage.output_format(ctx, fmt)
         planned.append(PlannedStage(stage, fmt, out, video, audio, stage.describe(ctx, fmt)))
         upstream += video
+        segment += video
         fmt = out
 
     plan = Plan(
@@ -100,25 +117,37 @@ def build_plan(ctx: Context, output: Path, stages: list[Stage] | None = None) ->
         stages=planned,
         encoder=Encoder(ctx.config.encode),
         pre_filters=pre,
+        video_source=source,
+        final_filters=[*([] if source.is_original else source.filters), *segment],
+        jobs=jobs,
     )
     plan.commands = [final_command(ctx, plan)]
     plan.required_filters = {f.name for f in plan.video_filters + plan.audio_filters}
     for p in planned:
         plan.required_filters |= p.stage.required_filters()
     plan.required_encoders = plan.encoder.required_encoders(plan.has_audio)
+    for job in jobs:
+        plan.required_filters |= job.required_filters()
+        plan.required_encoders |= job.required_encoders()
     return plan
 
 
 def final_command(ctx: Context, plan: Plan) -> Command:
     cmd = FFmpegCommand(ctx.ffmpeg_path)
-    src = cmd.add_input(ctx.media.path, start=ctx.start, duration=ctx.duration)
+    source = plan.video_source
+    if source is None or source.is_original:
+        vsrc = src = cmd.add_input(ctx.media.path, start=ctx.start, duration=ctx.duration)
+    else:
+        # Video from an EXTERNAL stage's output; audio and metadata from the source.
+        vsrc = cmd.add_input(source.path, options=source.input_options)
+        src = cmd.add_input(ctx.media.path, start=ctx.start, duration=ctx.duration)
 
     video = plan.video_filters
     if video:
-        cmd.add_chain([f"{src}:v:0"], video, ["vout"])
+        cmd.add_chain([f"{vsrc}:v:0"], video, ["vout"])
         cmd.map("[vout]")
     else:
-        cmd.map(f"{src}:v:0")
+        cmd.map(f"{vsrc}:v:0")
 
     if plan.has_audio:
         audio = plan.audio_filters
@@ -134,7 +163,10 @@ def final_command(ctx: Context, plan: Plan) -> Command:
     duration = ctx.processed_duration
     if duration is not None:
         duration = duration / float(plan.output_format.speed)
-    names = [p.name for p in plan.stages if p.name != "audio"] + ["encode"]
+    # Name the stages that run in this pass (after the last EXTERNAL stage).
+    externals = [i for i, p in enumerate(plan.stages) if p.stage.kind is StageKind.EXTERNAL]
+    tail = plan.stages[externals[-1] + 1 :] if externals else plan.stages
+    names = [p.name for p in tail if p.name != "audio"] + ["encode"]
     return cmd.build(plan.partial, description=f"Render ({' + '.join(names)})", duration=duration)
 
 
@@ -146,9 +178,14 @@ def check_capabilities(ctx: Context, plan: Plan) -> None:
 def execute(ctx: Context, plan: Plan) -> None:
     check_capabilities(ctx, plan)
     if ctx.dry_run:
+        for job in plan.jobs:
+            for command in job.dry_run_commands(ctx):
+                ctx.runner.run(command)
         for command in plan.commands:
             ctx.runner.run(command)
         return
+    for job in plan.jobs:
+        job.run(ctx)  # results stay in the work directory, so a later failure can resume
     plan.partial.parent.mkdir(parents=True, exist_ok=True)
     try:
         for command in plan.commands:

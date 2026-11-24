@@ -75,6 +75,14 @@ def format_duration(seconds: float | None) -> str:
     return f"{hours:d}:{minutes:02d}:{sec:06.3f}"
 
 
+HD_MIN_HEIGHT = 720
+
+
+def matrix_for_height(height: int) -> str:
+    """The YUV matrix players assume for a frame height (untagged video)."""
+    return "bt709" if height >= HD_MIN_HEIGHT else "bt601"
+
+
 @dataclass(frozen=True)
 class VideoInfo:
     index: int
@@ -163,6 +171,9 @@ class StreamFormat:
     interlaced: bool = False
     field_order: FieldOrder = FieldOrder.PROGRESSIVE
     speed: Fraction = Fraction(1)  # playback speed relative to the source; audio follows it
+    # YUV matrix of the frames: SD uses BT.601, HD BT.709. Upscaling SD to HD
+    # converts it, since players assume BT.709 for HD and colors would shift.
+    color_matrix: str = "bt601"
 
     @classmethod
     def from_media(cls, media: MediaInfo) -> StreamFormat:
@@ -180,6 +191,7 @@ class StreamFormat:
             pix_fmt=v.pix_fmt,
             interlaced=interlaced,
             field_order=order if interlaced else FieldOrder.PROGRESSIVE,
+            color_matrix=matrix_for_height(v.height),
         )
 
     def evolve(self, **changes: Any) -> StreamFormat:

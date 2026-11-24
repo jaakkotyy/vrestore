@@ -41,9 +41,11 @@ TOOLS = {
         "realesrgan-ncnn-vulkan",
         "VRESTORE_REALESRGAN",
         "Real-ESRGAN (ncnn-vulkan)",
-        "Download the portable realesrgan-ncnn-vulkan build for your OS from\n"
-        "  https://github.com/xinntao/Real-ESRGAN/releases\n"
-        "and unzip it; keep the 'models' folder next to the executable.",
+        "Download realesrgan-ncnn-vulkan-20220424-<os>.zip from\n"
+        "  https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0\n"
+        "and unzip it, keeping the 'models' folder next to the executable.\n"
+        "vrestore finds it automatically in <user data>/vrestore/tools/realesrgan\n"
+        "(Windows: %LOCALAPPDATA%\\vrestore\\tools\\realesrgan).",
     ),
 }
 
@@ -175,6 +177,49 @@ class FFmpegTools:
             parts.append(f"These come from: {', '.join(libs)}. A 'full' FFmpeg build includes them.")
         parts.append(FFMPEG_INSTALL_HINT)
         raise ToolCapabilityError("\n".join(parts))
+
+
+def user_tools_dir() -> Path:
+    """Where vrestore looks for tools unpacked by the user (e.g. %LOCALAPPDATA%\\vrestore\\tools)."""
+    import platformdirs
+
+    return Path(platformdirs.user_data_dir("vrestore", appauthor=False)) / "tools"
+
+
+# --------------------------------------------------------------------------- Real-ESRGAN
+
+
+@dataclass(frozen=True)
+class RealEsrgan:
+    executable: Path
+    models_dir: Path
+
+    def available_models(self) -> list[str]:
+        return sorted(p.stem for p in self.models_dir.glob("*.param"))
+
+    def require_model(self, file_stem: str) -> None:
+        """Check that <file_stem>.param and .bin exist in the models folder."""
+        param, binary = self.models_dir / f"{file_stem}.param", self.models_dir / f"{file_stem}.bin"
+        if param.is_file() and binary.is_file():
+            return
+        available = ", ".join(self.available_models()) or "none"
+        raise ToolNotFoundError(
+            f"Real-ESRGAN model '{file_stem}' not found in {self.models_dir}\n"
+            f"(needs {param.name} and {binary.name}). Models there: {available}.\n"
+            "The 'models' folder from the Real-ESRGAN download must sit next to the executable."
+        )
+
+
+def resolve_realesrgan(cfg: ToolsConfig) -> RealEsrgan:
+    default_dir = user_tools_dir() / "realesrgan"
+    exe = locate("realesrgan", cfg.realesrgan, also_try=[default_dir])
+    models = exe.parent / "models"
+    if not models.is_dir():
+        raise ToolNotFoundError(
+            f"Found {exe}, but no 'models' folder next to it.\n{TOOLS['realesrgan'].install_hint}"
+        )
+    log.debug("Using Real-ESRGAN %s (models in %s)", exe, models)
+    return RealEsrgan(executable=exe, models_dir=models)
 
 
 def resolve_ffmpeg(cfg: ToolsConfig) -> FFmpegTools:

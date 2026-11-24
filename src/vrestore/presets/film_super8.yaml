@@ -52,6 +52,12 @@ color:
   white_balance: off   # off | grayworld | Kelvin (lower = warmer)
   saturation: 1.1
 
+# Super 8 grain is detail Real-ESRGAN may smooth away; try a --preview first.
+upscale:
+  enabled: false
+  scale: 2
+  model: realesr-animevideov3
+
 audio:
   keep: true
   sync: true

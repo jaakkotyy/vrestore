@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from vrestore.config import DeinterlaceMode, PipelineConfig, TimingMethod
 from vrestore.stages.audio import AudioStage
-from vrestore.stages.base import Stage, StageKind
+from vrestore.stages.base import Job, Stage, StageKind, VideoSource
 from vrestore.stages.color import ColorStage
 from vrestore.stages.crop import CropStage
 from vrestore.stages.deflicker import DeflickerStage
@@ -13,6 +13,7 @@ from vrestore.stages.denoise import DenoiseStage
 from vrestore.stages.encode import Encoder
 from vrestore.stages.stabilize import StabilizeStage
 from vrestore.stages.timing import FrameRateStage, TimingStage
+from vrestore.stages.upscale import UpscaleStage
 
 __all__ = [
     "AudioStage",
@@ -23,10 +24,13 @@ __all__ = [
     "DenoiseStage",
     "Encoder",
     "FrameRateStage",
+    "Job",
     "StabilizeStage",
     "Stage",
     "StageKind",
     "TimingStage",
+    "UpscaleStage",
+    "VideoSource",
     "build_stages",
 ]
 
@@ -34,7 +38,7 @@ __all__ = [
 def build_stages(config: PipelineConfig) -> list[Stage]:
     """All stages in pipeline order. Disabled ones are skipped by the planner.
 
-    Still to come: upscale and interpolate (between color and frame rate).
+    Still to come: interpolate (between upscale and frame rate).
     """
     deinterlace = config.deinterlace
     timing = config.timing
@@ -50,6 +54,9 @@ def build_stages(config: PipelineConfig) -> list[Stage]:
         StabilizeStage(config.stabilize),
         DenoiseStage(config.denoise),
         ColorStage(config.color),
+        # Denoise and color run before upscaling: on the small frames they are
+        # cheaper, and Real-ESRGAN would otherwise sharpen the noise.
+        UpscaleStage(config.upscale, config.encode),
         FrameRateStage(config.timing),
         AudioStage(config.audio),
     ]

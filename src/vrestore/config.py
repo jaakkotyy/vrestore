@@ -192,6 +192,38 @@ class DenoiseConfig(_Model):
     params: dict[str, float | int] = Field(default_factory=dict)
 
 
+class UpscaleModel(StrEnum):
+    ANIMEVIDEO_V3 = "realesr-animevideov3"  # fast (about 15 fps for SD at 2x on an RX 7800 XT)
+    X4PLUS = "realesrgan-x4plus"  # general photos/video, more detail, about 25x slower
+    X4PLUS_ANIME = "realesrgan-x4plus-anime"
+
+
+class UpscaleConfig(_Model):
+    """Real-ESRGAN (ncnn-vulkan) upscaling, run in chunks with resume."""
+
+    enabled: bool = False
+    scale: Literal[2, 3, 4] = 2
+    model: UpscaleModel = UpscaleModel.ANIMEVIDEO_V3
+    chunk_frames: int = Field(500, ge=10, le=20000, description="Frames upscaled per chunk")
+    tile: int = Field(0, ge=0, description="Tile size; 0 = automatic. Lower it if the GPU runs out of memory")
+    gpu: int | None = Field(None, ge=0, description="GPU index; None = Real-ESRGAN's automatic choice")
+    threads: str = Field("1:2:2", pattern=r"^\d+:\d+:\d+$", description="load:process:save threads")
+    tta: bool = False  # test-time augmentation: slightly better, 8x slower
+    # Stretch non-square SD pixels (e.g. 720x576 at 16:15) to square ones, so
+    # the upscaled file shows the right shape in every player.
+    square_pixels: bool = True
+    # Quality of the per-chunk intermediates (x264 CRF; 0 = lossless). They are
+    # re-encoded in the final pass, so this only needs to be visually lossless.
+    intermediate_crf: int = Field(10, ge=0, le=30)
+
+    @field_validator("tile")
+    @classmethod
+    def _check_tile(cls, value: int) -> int:
+        if 0 < value < 32:
+            raise ValueError("tile must be 0 (automatic) or at least 32")
+        return value
+
+
 class AudioConfig(_Model):
     keep: bool = True
     sync: bool = True  # aresample=async=1 absorbs drift and gaps typical of tape captures
@@ -270,6 +302,7 @@ class PipelineConfig(_Model):
     stabilize: StabilizeConfig = Field(default_factory=StabilizeConfig)
     denoise: DenoiseConfig = Field(default_factory=DenoiseConfig)
     color: ColorConfig = Field(default_factory=ColorConfig)
+    upscale: UpscaleConfig = Field(default_factory=UpscaleConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     encode: EncodeConfig = Field(default_factory=EncodeConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)

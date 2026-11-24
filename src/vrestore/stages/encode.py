@@ -8,7 +8,7 @@ from pathlib import Path
 
 from vrestore.config import EncodeConfig, Quality, VideoCodec
 from vrestore.errors import ConfigError
-from vrestore.media import FieldOrder, StreamFormat
+from vrestore.media import HD_MIN_HEIGHT, FieldOrder, StreamFormat
 
 log = logging.getLogger("vrestore.encode")
 
@@ -70,6 +70,9 @@ class Encoder:
         if self.config.tune:
             args += ["-tune", self.config.tune]
         args += ["-pix_fmt", s.pix_fmt]
+        if fmt.color_matrix == "bt709" and fmt.height >= HD_MIN_HEIGHT:
+            # Say so explicitly: some players guess BT.601 for untagged video.
+            args += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
         if self.config.codec is VideoCodec.H265:
             args += ["-x265-params", "log-level=error"]
             if output.suffix.lower() in MP4_LIKE:

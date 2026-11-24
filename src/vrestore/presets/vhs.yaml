@@ -31,6 +31,12 @@ color:
   levels_strength: 0.6
   saturation: 1.1      # VHS chroma is usually washed out
 
+# VHS is soft: 2x is plenty, 4x only adds invented detail.
+upscale:
+  enabled: false
+  scale: 2
+  model: realesr-animevideov3
+
 audio:
   keep: true
   sync: true

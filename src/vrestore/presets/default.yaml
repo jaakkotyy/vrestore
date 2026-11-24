@@ -16,6 +16,17 @@ denoise:
   method: hqdn3d       # hqdn3d (fast) | nlmeans (slower, better detail)
   strength: light      # light | medium | strong
 
+upscale:
+  enabled: false       # --upscale 2 turns it on
+  scale: 2             # 2 | 3 | 4
+  model: realesr-animevideov3   # fast; realesrgan-x4plus = more detail, ~25x slower
+  chunk_frames: 500    # frames per chunk; temporary disk use grows with it
+  tile: 0              # 0 = auto; e.g. 256 if the GPU runs out of memory
+  gpu: null            # null = automatic; 0, 1, ... to pick a GPU
+  tta: false           # slightly better, 8x slower
+  square_pixels: true  # stretch non-square SD pixels so every player shows the right shape
+  intermediate_crf: 10 # quality of the per-chunk intermediates (0 = lossless)
+
 audio:
   keep: true
   sync: true           # resample against timestamps to keep tape audio in sync

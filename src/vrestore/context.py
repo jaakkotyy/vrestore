@@ -12,7 +12,7 @@ from vrestore.config import PipelineConfig
 from vrestore.ffmpeg.runner import DryRunRunner, Runner
 from vrestore.media import MediaInfo
 from vrestore.progress import NullReporter, ProgressReporter
-from vrestore.tools import FFmpegTools
+from vrestore.tools import FFmpegTools, RealEsrgan
 
 WORKDIR_MARKER = ".vrestore-job"
 
@@ -23,6 +23,7 @@ class Context:
     media: MediaInfo
     runner: Runner = field(default_factory=DryRunRunner)
     tools: FFmpegTools | None = None  # None in unit tests: capability checks are skipped
+    realesrgan: RealEsrgan | None = None  # located only when upscaling is enabled
     reporter: ProgressReporter = field(default_factory=NullReporter)
     workdir: Path | None = None
     keep_temp: bool = False  # keep the work directory after a successful run
