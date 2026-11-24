@@ -53,10 +53,13 @@ def parse_ratio(value: Any) -> Fraction | None:
 
 
 def snap_rate(rate: Fraction, tolerance: float = 0.002) -> Fraction:
-    """Snap a measured rate (e.g. 29.9701) to the nearest standard rate if it is close."""
-    for standard in STANDARD_RATES:
-        if abs(rate - standard) / standard <= tolerance:
-            return standard
+    """Snap a measured rate (e.g. 29.9701) to the nearest standard rate if it is close.
+
+    24/23.976, 30/29.97 and 60/59.94 are only 0.1% apart, so the nearest one wins.
+    """
+    nearest = min(STANDARD_RATES, key=lambda standard: abs(rate - standard))
+    if abs(rate - nearest) / nearest <= tolerance:
+        return nearest
     return rate.limit_denominator(1001)
 
 

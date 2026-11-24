@@ -91,6 +91,13 @@ def test_snap_rate_to_ntsc():
     assert snap_rate(Fraction(18)) == 18
 
 
+@pytest.mark.parametrize("rate", [24, 30, 60])
+def test_snap_rate_keeps_exact_integer_rates(rate):
+    # 24 and 23.976 are within 0.1% of each other; an exact 24 must stay 24.
+    assert snap_rate(Fraction(rate)) == rate
+    assert snap_rate(Fraction(rate * 1000, 1001)) == Fraction(rate * 1000, 1001)
+
+
 def test_frame_rate_field_rate_is_not_vfr():
     fps, vfr = choose_frame_rate(Fraction(25), Fraction(50))
     assert (fps, vfr) == (25, False)

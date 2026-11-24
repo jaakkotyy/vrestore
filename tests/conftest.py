@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from fractions import Fraction
 from pathlib import Path
 
@@ -7,6 +8,8 @@ import pytest
 
 from vrestore.config import PipelineConfig
 from vrestore.context import Context
+from vrestore.ffmpeg.command import Command
+from vrestore.ffmpeg.runner import DryRunRunner
 from vrestore.media import AudioInfo, FieldOrder, InterlaceInfo, MediaInfo, VideoInfo
 from vrestore.presets import build_config
 
@@ -54,8 +57,23 @@ def make_media(
     )
 
 
-def make_context(config: PipelineConfig | None = None, **media_kwargs) -> Context:
-    return Context(config=config or PipelineConfig(), media=make_media(**media_kwargs))
+class FakeRunner(DryRunRunner):
+    """Dry-run runner whose analysis passes return canned FFmpeg stderr instead of running FFmpeg."""
+
+    def __init__(self, stderr: str | list[str] = ""):
+        super().__init__()
+        self.responses = list(stderr) if isinstance(stderr, list) else None
+        self.default = stderr if isinstance(stderr, str) else ""
+        self.captured: list[Command] = []
+
+    def capture(self, cmd: Command, check: bool = True) -> subprocess.CompletedProcess[str]:
+        self.captured.append(cmd)
+        stderr = self.responses.pop(0) if self.responses else self.default
+        return subprocess.CompletedProcess(cmd.args, 0, "", stderr)
+
+
+def make_context(config: PipelineConfig | None = None, runner: FakeRunner | None = None, **media_kwargs) -> Context:
+    return Context(config=config or PipelineConfig(), media=make_media(**media_kwargs), runner=runner or FakeRunner())
 
 
 def preset_config(name: str, *overrides: dict) -> PipelineConfig:

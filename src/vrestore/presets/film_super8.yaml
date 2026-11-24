@@ -8,6 +8,26 @@ deinterlace:
   mode: send_field
   parity: auto
 
+# Speed fix. Off by default, because it depends on how the film was transferred:
+#   retime   - frame-by-frame scan saved at 25/30 fps (film plays too fast)
+#   decimate - camcorder filmed a projector (right speed, repeated frames)
+# Enable with --film-fps 18 (and --speed-fix decimate for projector captures).
+timing:
+  enabled: false
+  method: retime
+  film_fps: 18         # most Super 8 is 18 fps; sound film is often 24
+  target_fps: source   # source = keep the file's rate | film = keep 18 | a number
+
+crop:
+  enabled: true
+  auto: true           # scanner borders and frame edges
+  fill: none
+
+deflicker:
+  enabled: true
+  size: 5
+  mode: am
+
 denoise:
   enabled: true
   method: nlmeans      # handles film grain better than hqdn3d; slower

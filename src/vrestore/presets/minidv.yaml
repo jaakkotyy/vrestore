@@ -7,6 +7,11 @@ deinterlace:
   mode: send_field
   parity: auto         # DV is normally bff; detection confirms it
 
+crop:
+  enabled: true
+  auto: true           # DV often has a few black columns at the sides
+  fill: none
+
 denoise:
   enabled: true
   method: hqdn3d

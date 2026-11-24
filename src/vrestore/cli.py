@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from enum import StrEnum
+from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -11,7 +12,7 @@ import typer
 from rich.console import Console
 
 from vrestore import __version__
-from vrestore.config import DenoiseMethod, ParitySetting, PipelineConfig, Quality, VideoCodec
+from vrestore.config import DenoiseMethod, ParitySetting, PipelineConfig, Quality, TimingMethod, VideoCodec
 from vrestore.context import Context
 from vrestore.display import media_table, plan_table, presets_table
 from vrestore.errors import ConfigError, VRestoreError
@@ -64,6 +65,11 @@ def cli_overrides(
     no_audio: bool = False,
     ffmpeg: Path | None = None,
     ffprobe: Path | None = None,
+    crop: str | None = None,
+    deflicker: bool | None = None,
+    film_fps: float | None = None,
+    speed_fix: TimingMethod | None = None,
+    target_fps: str | None = None,
 ) -> dict[str, Any]:
     """Translate CLI flags into a config override dict. Unset flags change nothing."""
     result: dict[str, Any] = {}
@@ -71,6 +77,32 @@ def cli_overrides(
     def put(key: str, value: Any) -> None:
         nonlocal result
         result = deep_merge(result, nested(key, value))
+
+    if crop is not None:
+        choice = crop.strip().lower()
+        if choice == "off":
+            put("crop.enabled", False)
+        elif choice == "auto":
+            put("crop", {"enabled": True, "auto": True, "box": None})
+        elif re.fullmatch(r"\d+:\d+:\d+:\d+", choice):
+            put("crop", {"enabled": True, "box": choice})
+        else:
+            raise ConfigError(f"--crop expects auto, off or W:H:X:Y (e.g. 704:566:8:0), got '{crop}'")
+    if deflicker is not None:
+        put("deflicker.enabled", deflicker)
+    if film_fps is not None:
+        put("timing", {"enabled": True, "film_fps": film_fps})
+    if speed_fix is not None:
+        put("timing", {"enabled": True, "method": speed_fix.value})
+    if target_fps is not None:
+        choice = target_fps.strip().lower()
+        if choice not in ("source", "film"):
+            try:
+                put("timing.target_fps", float(Fraction(choice)))
+            except (ValueError, ZeroDivisionError):
+                raise ConfigError(f"--target-fps expects source, film or a number, got '{target_fps}'") from None
+        else:
+            put("timing.target_fps", choice)
 
     if denoise is DenoiseLevel.OFF:
         put("denoise.enabled", False)
@@ -154,6 +186,23 @@ def restore(
     field_order: Annotated[
         ParitySetting | None, typer.Option(help="Override the detected field order.")
     ] = None,
+    film_fps: Annotated[
+        float | None,
+        typer.Option(min=1, max=60, help="Enable the film speed fix: the rate the film was shot at (16, 18, 24)."),
+    ] = None,
+    speed_fix: Annotated[
+        TimingMethod | None,
+        typer.Option(help="retime = frame-by-frame scan; decimate = real-time projector capture."),
+    ] = None,
+    target_fps: Annotated[
+        str | None, typer.Option(help="Output rate after the speed fix: source, film or a number.")
+    ] = None,
+    crop: Annotated[
+        str | None, typer.Option(metavar="auto|off|W:H:X:Y", help="Crop black borders automatically or exactly.")
+    ] = None,
+    deflicker: Annotated[
+        bool | None, typer.Option("--deflicker/--no-deflicker", help="Even out brightness flicker (film).")
+    ] = None,
     codec: Annotated[VideoCodec | None, typer.Option(help="Output video codec.")] = None,
     quality: Annotated[Quality | None, typer.Option(help="'best' = slower preset, lower CRF.")] = None,
     crf: Annotated[int | None, typer.Option(min=0, max=51, help="Override the encoder CRF.")] = None,
@@ -200,6 +249,11 @@ def restore(
                 no_audio=no_audio,
                 ffmpeg=ffmpeg,
                 ffprobe=ffprobe,
+                crop=crop,
+                deflicker=deflicker,
+                film_fps=film_fps,
+                speed_fix=speed_fix,
+                target_fps=target_fps,
             ),
             set_values=set_values or [],
             start=parse_time(start) if start else None,

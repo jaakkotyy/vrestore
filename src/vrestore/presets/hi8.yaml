@@ -6,6 +6,12 @@ deinterlace:
   mode: send_field
   parity: auto
 
+crop:
+  enabled: true
+  auto: true
+  bottom: 8            # head-switching noise
+  fill: none
+
 denoise:
   enabled: true
   method: hqdn3d

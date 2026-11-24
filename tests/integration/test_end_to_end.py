@@ -6,57 +6,23 @@ noise, woven into 25i top-field-first, stored as HuffYUV in AVI with PCM audio.
 
 from __future__ import annotations
 
-import json
-import os
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from vrestore.cli import app
-from vrestore.config import AnalysisConfig
+from vrestore.config import AnalysisConfig, ToolsConfig
 from vrestore.ffmpeg.runner import SubprocessRunner
 from vrestore.media import FieldOrder
 from vrestore.probe import probe
 from vrestore.tools import resolve_ffmpeg
-from vrestore.config import ToolsConfig
+from tests.integration.helpers import FFMPEG, FFPROBE, ffmpeg as _ffmpeg, ffprobe_json, requires_ffmpeg, run_cli, stream
 
-
-def _find(name: str) -> str | None:
-    env = os.environ.get(f"VRESTORE_{name.upper()}")
-    return env if env and Path(env).is_file() else shutil.which(name)
-
-
-FFMPEG = _find("ffmpeg")
-FFPROBE = _find("ffprobe")
-
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(not (FFMPEG and FFPROBE), reason="ffmpeg/ffprobe not found"),
-]
+pytestmark = requires_ffmpeg
 
 CLIP_SECONDS = 3
 SIZE = "352x288"
-
-
-def _ffmpeg(*args: str) -> None:
-    subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
-
-
-def ffprobe_json(path: Path) -> dict:
-    out = subprocess.run(
-        [FFPROBE, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    return json.loads(out)
-
-
-def stream(info: dict, kind: str) -> dict:
-    return next(s for s in info["streams"] if s["codec_type"] == kind)
 
 
 @pytest.fixture(scope="session")
@@ -83,12 +49,6 @@ def clips(tmp_path_factory) -> dict[str, Path]:
         str(progressive),
     )
     return {"interlaced": interlaced, "progressive": progressive}
-
-
-def run_cli(*args: str) -> str:
-    result = CliRunner().invoke(app, [*args, "--ffmpeg", FFMPEG, "--ffprobe", FFPROBE])
-    assert result.exit_code == 0, result.output
-    return result.output
 
 
 def _probe(path: Path):
@@ -122,7 +82,8 @@ def test_vhs_end_to_end(clips, tmp_path):
     video, audio = stream(info, "video"), stream(info, "audio")
     assert video["codec_name"] == "h264"
     assert video["avg_frame_rate"] == "50/1"  # bwdif send_field doubled the rate
-    assert (video["width"], video["height"]) == (352, 288)
+    # No black borders in the clip; the vhs preset removes 10 head-switching lines.
+    assert (video["width"], video["height"]) == (352, 278)
     assert audio["codec_name"] == "aac"
     v_dur, a_dur = float(video["duration"]), float(audio["duration"])
     assert v_dur == pytest.approx(CLIP_SECONDS, abs=0.1)

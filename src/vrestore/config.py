@@ -58,6 +58,55 @@ class DeinterlaceConfig(_Model):
     deint: Literal["all", "interlaced"] = "all"
 
 
+class TimingMethod(StrEnum):
+    RETIME = "retime"  # frame-by-frame scan: every video frame is one film frame
+    DECIMATE = "decimate"  # real-time capture of a projector: drop the duplicated frames
+
+
+class TimingConfig(_Model):
+    """Film speed correction. Off by default: applying it to the wrong kind of
+    transfer makes the video play too slow."""
+
+    enabled: bool = False
+    method: TimingMethod = TimingMethod.RETIME
+    film_fps: float = Field(18.0, gt=0, le=60, description="Speed the film was shot at (16, 18, 24)")
+    # Frame rate of the result: "source" = the file's original rate, "film" =
+    # keep film_fps, or a number. Converted at the end of the pipeline, so
+    # the expensive stages only process unique film frames.
+    target_fps: Literal["source", "film"] | float = "source"
+    # mpdecimate options for the decimate method (hi, lo, frac).
+    decimate_params: dict[str, float | int] = Field(default_factory=dict)
+
+
+class CropFill(StrEnum):
+    NONE = "none"  # keep the cropped size (correct geometry, slightly different aspect)
+    PAD = "pad"  # pad back to the original size with black
+    SCALE = "scale"  # stretch back to the original size
+
+
+class CropConfig(_Model):
+    enabled: bool = False
+    auto: bool = True  # find black borders with cropdetect
+    # Extra pixels removed after auto-detection, e.g. VHS head-switching noise at the bottom.
+    top: int = Field(0, ge=0)
+    bottom: int = Field(0, ge=0)
+    left: int = Field(0, ge=0)
+    right: int = Field(0, ge=0)
+    # Exact crop "W:H:X:Y". Replaces auto-detection and the edge values.
+    box: str | None = Field(None, pattern=r"^\d+:\d+:\d+:\d+$")
+    limit: int = Field(24, ge=0, le=255, description="cropdetect black threshold (8-bit)")
+    samples: int = Field(5, ge=1, le=50)
+    frames: int = Field(60, ge=5, description="Frames analyzed per sample")
+    max_crop: float = Field(0.25, gt=0, lt=1, description="Ignore auto results removing more than this share")
+    fill: CropFill = CropFill.NONE
+
+
+class DeflickerConfig(_Model):
+    enabled: bool = False
+    size: int = Field(5, ge=2, le=129, description="Frames averaged")
+    mode: Literal["am", "gm", "hm", "qm", "cm", "pm", "median"] = "am"
+
+
 class DenoiseMethod(StrEnum):
     HQDN3D = "hqdn3d"
     NLMEANS = "nlmeans"
@@ -129,6 +178,9 @@ class PipelineConfig(_Model):
     description: str = ""
     analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)
     deinterlace: DeinterlaceConfig = Field(default_factory=DeinterlaceConfig)
+    timing: TimingConfig = Field(default_factory=TimingConfig)
+    crop: CropConfig = Field(default_factory=CropConfig)
+    deflicker: DeflickerConfig = Field(default_factory=DeflickerConfig)
     denoise: DenoiseConfig = Field(default_factory=DenoiseConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     encode: EncodeConfig = Field(default_factory=EncodeConfig)
