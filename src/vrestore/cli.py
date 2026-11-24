@@ -1,0 +1,300 @@
+"""Command-line interface: turns flags into config overrides and runs the pipeline."""
+
+from __future__ import annotations
+
+import re
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+from rich.console import Console
+
+from vrestore import __version__
+from vrestore.config import DenoiseMethod, ParitySetting, PipelineConfig, Quality, VideoCodec
+from vrestore.context import Context
+from vrestore.display import media_table, plan_table, presets_table
+from vrestore.errors import ConfigError, VRestoreError
+from vrestore.ffmpeg.runner import DryRunRunner, SubprocessRunner
+from vrestore.logging_setup import setup_logging
+from vrestore.pipeline import build_plan, execute
+from vrestore.presets import build_config, deep_merge, list_presets, load_yaml, nested, parse_set_option
+from vrestore.probe import probe
+from vrestore.progress import RichReporter
+from vrestore.stages.encode import check_container
+from vrestore.tools import resolve_ffmpeg
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="rich")
+
+
+class DenoiseLevel(StrEnum):
+    OFF = "off"
+    LIGHT = "light"
+    MEDIUM = "medium"
+    STRONG = "strong"
+
+
+class DeinterlaceChoice(StrEnum):
+    AUTO = "auto"
+    ON = "on"
+    OFF = "off"
+
+
+def parse_time(text: str) -> float:
+    """'90', '1:30', '00:01:30.5' -> seconds."""
+    if not re.fullmatch(r"\d+(\.\d+)?|(\d+:){1,2}\d+(\.\d+)?", text.strip()):
+        raise ConfigError(f"Invalid time '{text}'. Use seconds (90) or [HH:]MM:SS(.ms) (1:30).")
+    seconds = 0.0
+    for part in text.strip().split(":"):
+        seconds = seconds * 60 + float(part)
+    return seconds
+
+
+def cli_overrides(
+    *,
+    denoise: DenoiseLevel | None = None,
+    denoise_method: DenoiseMethod | None = None,
+    deinterlace: DeinterlaceChoice | None = None,
+    single_rate: bool | None = None,
+    field_order: ParitySetting | None = None,
+    codec: VideoCodec | None = None,
+    quality: Quality | None = None,
+    crf: int | None = None,
+    encoder_preset: str | None = None,
+    no_audio: bool = False,
+    ffmpeg: Path | None = None,
+    ffprobe: Path | None = None,
+) -> dict[str, Any]:
+    """Translate CLI flags into a config override dict. Unset flags change nothing."""
+    result: dict[str, Any] = {}
+
+    def put(key: str, value: Any) -> None:
+        nonlocal result
+        result = deep_merge(result, nested(key, value))
+
+    if denoise is DenoiseLevel.OFF:
+        put("denoise.enabled", False)
+    elif denoise is not None:
+        put("denoise.enabled", True)
+        put("denoise.strength", denoise.value)
+    if denoise_method is not None:
+        put("denoise.method", denoise_method.value)
+    if deinterlace is DeinterlaceChoice.OFF:
+        put("deinterlace.enabled", False)
+    elif deinterlace is not None:
+        put("deinterlace.enabled", True)
+        put("deinterlace.force", deinterlace is DeinterlaceChoice.ON)
+    if single_rate is not None:
+        put("deinterlace.mode", "send_frame" if single_rate else "send_field")
+    if field_order is not None:
+        put("deinterlace.parity", field_order.value)
+    if codec is not None:
+        put("encode.codec", codec.value)
+    if quality is not None:
+        put("encode.quality", quality.value)
+    if crf is not None:
+        put("encode.crf", crf)
+    if encoder_preset is not None:
+        put("encode.preset", encoder_preset)
+    if no_audio:
+        put("audio.keep", False)
+    if ffmpeg is not None:
+        put("tools.ffmpeg", str(ffmpeg))
+    if ffprobe is not None:
+        put("tools.ffprobe", str(ffprobe))
+    return result
+
+
+def default_log_file(output: Path) -> Path:
+    return output.with_name(f"{output.stem}.restore.log")
+
+
+def default_workdir(output: Path) -> Path:
+    return output.parent / ".vrestore-work" / output.stem
+
+
+def _print_presets(console: Console) -> None:
+    presets = list_presets()
+    descriptions = {name: str(load_yaml(path).get("description", "")) for name, path in presets.items()}
+    console.print(presets_table(presets, descriptions))
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"vrestore {__version__}")
+        raise typer.Exit()
+
+
+@app.command(
+    help="Restore and enhance a digitized home video.\n\n"
+    "Example: restore input.avi -o output.mp4 --preset vhs --denoise medium"
+)
+def restore(
+    input_path: Annotated[
+        Path | None, typer.Argument(metavar="INPUT", help="Video file to restore.", show_default=False)
+    ] = None,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Output file (.mp4, .mkv, .mov).")] = None,
+    preset: Annotated[
+        str, typer.Option("--preset", "-p", help="Preset name (see --list-presets) or path to a .yaml file.")
+    ] = "default",
+    denoise: Annotated[
+        DenoiseLevel | None, typer.Option(help="Denoise strength, or 'off'.", case_sensitive=False)
+    ] = None,
+    denoise_method: Annotated[
+        DenoiseMethod | None, typer.Option(help="hqdn3d (fast) or nlmeans (slow, keeps detail).")
+    ] = None,
+    deinterlace: Annotated[
+        DeinterlaceChoice | None,
+        typer.Option(help="auto = only if detected, on = always, off = never.", case_sensitive=False),
+    ] = None,
+    single_rate: Annotated[
+        bool | None,
+        typer.Option("--single-rate/--double-rate", help="Deinterlace to 25/30p instead of 50/60p."),
+    ] = None,
+    field_order: Annotated[
+        ParitySetting | None, typer.Option(help="Override the detected field order.")
+    ] = None,
+    codec: Annotated[VideoCodec | None, typer.Option(help="Output video codec.")] = None,
+    quality: Annotated[Quality | None, typer.Option(help="'best' = slower preset, lower CRF.")] = None,
+    crf: Annotated[int | None, typer.Option(min=0, max=51, help="Override the encoder CRF.")] = None,
+    encoder_preset: Annotated[str | None, typer.Option(help="x264/x265 preset, e.g. veryfast, slow.")] = None,
+    no_audio: Annotated[bool, typer.Option("--no-audio", help="Drop the audio track.")] = False,
+    start: Annotated[str | None, typer.Option(help="Start at this time (90 or 1:30).")] = None,
+    duration: Annotated[str | None, typer.Option(help="Process only this long (seconds or MM:SS).")] = None,
+    set_values: Annotated[
+        list[str] | None,
+        typer.Option("--set", metavar="KEY=VALUE", help="Override any preset value, e.g. denoise.params.luma_tmp=4."),
+    ] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Print the FFmpeg commands without running them.")] = False,
+    info: Annotated[bool, typer.Option("--info", help="Show what the input contains and exit.")] = False,
+    show_presets: Annotated[bool, typer.Option("--list-presets", help="List available presets and exit.")] = False,
+    overwrite: Annotated[bool, typer.Option("--overwrite", "-y", help="Replace an existing output file.")] = False,
+    ffmpeg: Annotated[Path | None, typer.Option(help="Path to ffmpeg (file or folder).")] = None,
+    ffprobe: Annotated[Path | None, typer.Option(help="Path to ffprobe (file or folder).")] = None,
+    log_file: Annotated[Path | None, typer.Option(help="Log file (default: next to the output).")] = None,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show debug output and FFmpeg's log.")] = False,
+    version: Annotated[
+        bool | None, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show version.")
+    ] = None,
+) -> None:
+    console = Console(stderr=True)
+    try:
+        if show_presets:
+            _print_presets(Console())
+            return
+        _run(
+            console,
+            input_path=input_path,
+            output=output,
+            preset=preset,
+            overrides=cli_overrides(
+                denoise=denoise,
+                denoise_method=denoise_method,
+                deinterlace=deinterlace,
+                single_rate=single_rate,
+                field_order=field_order,
+                codec=codec,
+                quality=quality,
+                crf=crf,
+                encoder_preset=encoder_preset,
+                no_audio=no_audio,
+                ffmpeg=ffmpeg,
+                ffprobe=ffprobe,
+            ),
+            set_values=set_values or [],
+            start=parse_time(start) if start else None,
+            duration=parse_time(duration) if duration else None,
+            dry_run=dry_run,
+            info=info,
+            overwrite=overwrite,
+            log_file=log_file,
+            verbose=verbose,
+        )
+    except VRestoreError as exc:
+        console.print(f"[bold red]Error:[/] {exc}", markup=True, highlight=False)
+        raise typer.Exit(1) from None
+    except KeyboardInterrupt:
+        console.print("[yellow]Interrupted.[/]")
+        raise typer.Exit(130) from None
+
+
+def _run(
+    console: Console,
+    *,
+    input_path: Path | None,
+    output: Path | None,
+    preset: str,
+    overrides: dict[str, Any],
+    set_values: list[str],
+    start: float | None,
+    duration: float | None,
+    dry_run: bool,
+    info: bool,
+    overwrite: bool,
+    log_file: Path | None,
+    verbose: bool,
+) -> None:
+    if input_path is None:
+        raise ConfigError("Missing INPUT file. Run 'restore --help' for usage.")
+    if not info:
+        if output is None:
+            raise ConfigError("Missing output file: pass -o/--output.")
+        check_container(output)
+        if output.resolve() == input_path.resolve():
+            raise ConfigError("The output file must be different from the input file.")
+        if output.exists() and not overwrite and not dry_run:
+            raise ConfigError(f"{output} already exists. Use --overwrite (-y) to replace it.")
+    if duration is not None and duration <= 0:
+        raise ConfigError("--duration must be greater than zero.")
+
+    config: PipelineConfig = build_config(preset, [overrides, *map(parse_set_option, set_values)])
+
+    if log_file is None and output is not None and not (dry_run or info):
+        log_file = default_log_file(output)
+    log = setup_logging(console, log_file, verbose)
+    log.debug("vrestore %s, preset %s", __version__, preset)
+    log.debug("Effective config: %s", config.model_dump_json())
+
+    tools = resolve_ffmpeg(config.tools)
+    reporter = RichReporter(console)
+    runner = DryRunRunner(reporter, log) if dry_run else SubprocessRunner(reporter, log)
+
+    # One live progress display for the whole run; tables print above it.
+    with reporter:
+        media = probe(input_path, tools, runner, config.analysis, detect_interlace=True)
+        if info:
+            Console().print(media_table(media))
+            return
+
+        assert output is not None
+        if start is not None and media.duration is not None and start >= media.duration:
+            raise ConfigError(f"--start {start:g}s is past the end of the video ({media.duration:.1f}s).")
+
+        ctx = Context(
+            config=config,
+            media=media,
+            runner=runner,
+            tools=tools,
+            reporter=reporter,
+            workdir=default_workdir(output),
+            start=start,
+            duration=duration,
+            log=log,
+        )
+        plan = build_plan(ctx, output)
+        console.print(plan_table(plan))
+        execute(ctx, plan)
+    if dry_run:
+        log.info("Dry run: nothing was written.")
+    else:
+        log.info("Done: %s", output)
+        if log_file:
+            log.info("Log: %s", log_file)
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":
+    main()

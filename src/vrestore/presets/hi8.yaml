@@ -1,0 +1,20 @@
+# Hi8 / Video8 captures. Interlaced, a bit cleaner than VHS.
+description: Hi8 tape - deinterlace to double rate, light denoise
+
+deinterlace:
+  enabled: true
+  mode: send_field
+  parity: auto
+
+denoise:
+  enabled: true
+  method: hqdn3d
+  strength: light
+
+audio:
+  keep: true
+  sync: true
+
+encode:
+  codec: h264
+  quality: standard

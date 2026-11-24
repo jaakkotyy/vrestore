@@ -1,0 +1,196 @@
+"""Locating external programs and checking what they support."""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from vrestore.config import ToolsConfig
+from vrestore.errors import ToolCapabilityError, ToolNotFoundError
+
+log = logging.getLogger("vrestore.tools")
+
+MIN_FFMPEG_VERSION = (6, 1)
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    key: str  # config key and CLI flag name
+    executable: str  # base name without .exe
+    env_var: str
+    display_name: str
+    install_hint: str
+
+
+FFMPEG_INSTALL_HINT = (
+    "Install FFmpeg 6.1 or newer:\n"
+    "  Windows: winget install Gyan.FFmpeg   (the 'full' build includes vidstab)\n"
+    "  Linux:   sudo apt install ffmpeg      (or your distribution's package)"
+)
+
+TOOLS = {
+    "ffmpeg": ToolSpec("ffmpeg", "ffmpeg", "VRESTORE_FFMPEG", "FFmpeg", FFMPEG_INSTALL_HINT),
+    "ffprobe": ToolSpec("ffprobe", "ffprobe", "VRESTORE_FFPROBE", "ffprobe", FFMPEG_INSTALL_HINT),
+    "realesrgan": ToolSpec(
+        "realesrgan",
+        "realesrgan-ncnn-vulkan",
+        "VRESTORE_REALESRGAN",
+        "Real-ESRGAN (ncnn-vulkan)",
+        "Download the portable realesrgan-ncnn-vulkan build for your OS from\n"
+        "  https://github.com/xinntao/Real-ESRGAN/releases\n"
+        "and unzip it; keep the 'models' folder next to the executable.",
+    ),
+}
+
+
+def executable_name(base: str) -> str:
+    return f"{base}.exe" if os.name == "nt" else base
+
+
+def _resolve_candidate(value: str | Path, executable: str) -> Path | None:
+    path = Path(value).expanduser()
+    if path.is_dir():
+        path = path / executable_name(executable)
+    return path if path.is_file() else None
+
+
+def config_hint(spec: ToolSpec) -> str:
+    from vrestore.presets import user_config_file  # local import: avoid a cycle
+
+    return (
+        f"Or point to it with --{spec.key} PATH, the {spec.env_var} environment variable,\n"
+        f"or 'tools: {{{spec.key}: PATH}}' in {user_config_file()}"
+    )
+
+
+def locate(key: str, configured: Path | None = None, also_try: list[Path] | None = None) -> Path:
+    """Find a tool: configured path -> environment variable -> extra folders -> PATH.
+
+    An explicitly configured path that does not exist is an error rather than
+    silently falling back to something else.
+    """
+    spec = TOOLS[key]
+    sources: list[tuple[str, str | Path | None]] = [
+        (f"--{spec.key} / config file", configured),
+        (f"${spec.env_var}", os.environ.get(spec.env_var)),
+    ]
+    for label, value in sources:
+        if value:
+            found = _resolve_candidate(value, spec.executable)
+            if found is None:
+                raise ToolNotFoundError(
+                    f"{spec.display_name} not found at {value} (from {label}).\n"
+                    f"Give the path to {executable_name(spec.executable)} or the folder that contains it."
+                )
+            return found
+    for folder in also_try or []:
+        found = _resolve_candidate(folder, spec.executable)
+        if found:
+            return found
+    on_path = shutil.which(spec.executable)
+    if on_path:
+        return Path(on_path)
+    raise ToolNotFoundError(
+        f"{spec.display_name} ({executable_name(spec.executable)}) was not found on PATH.\n"
+        f"{spec.install_hint}\n{config_hint(spec)}"
+    )
+
+
+# --------------------------------------------------------------------------- parsing
+
+
+def parse_ffmpeg_version(text: str) -> tuple[int, int] | None:
+    """'ffmpeg version 7.1-full_build-www.gyan.dev ...' -> (7, 1). Git builds return None."""
+    match = re.search(r"ffmpeg version n?(\d+)\.(\d+)", text)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+# Flag columns: three characters up to FFmpeg 7 ("TSC"), two from FFmpeg 8 ("TS").
+_FILTER_LINE = re.compile(r"^\s*[.A-Z|]{2,3}\s+(\w+)\s+\S+->\S+")
+_ENCODER_LINE = re.compile(r"^\s*[VAS][.A-Z]{5}\s+(\S+)")
+
+
+def parse_filter_list(text: str) -> set[str]:
+    return {m.group(1) for line in text.splitlines() if (m := _FILTER_LINE.match(line))}
+
+
+def parse_encoder_list(text: str) -> set[str]:
+    return {
+        m.group(1) for line in text.splitlines() if (m := _ENCODER_LINE.match(line)) and m.group(1) != "="
+    }
+
+
+def _run_text(args: list[str | Path]) -> str:
+    proc = subprocess.run(
+        [str(a) for a in args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
+    )
+    return proc.stdout + proc.stderr
+
+
+# --------------------------------------------------------------------------- FFmpeg
+
+
+@dataclass
+class FFmpegTools:
+    ffmpeg: Path
+    ffprobe: Path
+    version_line: str = ""
+    version: tuple[int, int] | None = None
+    _filters: set[str] | None = field(default=None, repr=False)
+    _encoders: set[str] | None = field(default=None, repr=False)
+
+    def filters(self) -> set[str]:
+        if self._filters is None:
+            self._filters = parse_filter_list(_run_text([self.ffmpeg, "-hide_banner", "-filters"]))
+        return self._filters
+
+    def encoders(self) -> set[str]:
+        if self._encoders is None:
+            self._encoders = parse_encoder_list(_run_text([self.ffmpeg, "-hide_banner", "-encoders"]))
+        return self._encoders
+
+    def require(self, filters: set[str] = frozenset(), encoders: set[str] = frozenset()) -> None:
+        missing_filters = sorted(set(filters) - self.filters())
+        missing_encoders = sorted(set(encoders) - self.encoders())
+        if not (missing_filters or missing_encoders):
+            return
+        parts = [f"Your FFmpeg build ({self.ffmpeg}) is missing:"]
+        if missing_filters:
+            parts.append(f"  filters:  {', '.join(missing_filters)}")
+        if missing_encoders:
+            parts.append(f"  encoders: {', '.join(missing_encoders)}")
+        hints = {"vidstabdetect": "vidstab", "vidstabtransform": "vidstab"}
+        libs = sorted({hints[f] for f in missing_filters if f in hints})
+        if libs:
+            parts.append(f"These come from: {', '.join(libs)}. A 'full' FFmpeg build includes them.")
+        parts.append(FFMPEG_INSTALL_HINT)
+        raise ToolCapabilityError("\n".join(parts))
+
+
+def resolve_ffmpeg(cfg: ToolsConfig) -> FFmpegTools:
+    ffmpeg = locate("ffmpeg", cfg.ffmpeg)
+    # ffprobe normally sits next to ffmpeg; prefer that over whatever is on PATH.
+    ffprobe = locate("ffprobe", cfg.ffprobe, also_try=[ffmpeg.parent])
+    first_line = _run_text([ffmpeg, "-hide_banner", "-version"]).splitlines()[:1]
+    version_line = first_line[0] if first_line else ""
+    version = parse_ffmpeg_version(version_line)
+    if version is None:
+        log.debug("Could not parse FFmpeg version from %r; assuming a recent git build", version_line)
+    elif version < MIN_FFMPEG_VERSION:
+        log.warning(
+            "FFmpeg %d.%d is older than the supported %d.%d; some filters may be missing.",
+            *version,
+            *MIN_FFMPEG_VERSION,
+        )
+    log.debug("Using ffmpeg=%s ffprobe=%s (%s)", ffmpeg, ffprobe, version_line)
+    return FFmpegTools(ffmpeg=ffmpeg, ffprobe=ffprobe, version_line=version_line, version=version)

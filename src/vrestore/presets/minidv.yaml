@@ -1,0 +1,21 @@
+# MiniDV / Digital8. Digital, interlaced (usually bottom field first),
+# little analog noise but some DCT compression artifacts.
+description: MiniDV - deinterlace to double rate, light denoise
+
+deinterlace:
+  enabled: true
+  mode: send_field
+  parity: auto         # DV is normally bff; detection confirms it
+
+denoise:
+  enabled: true
+  method: hqdn3d
+  strength: light
+
+audio:
+  keep: true
+  sync: true
+
+encode:
+  codec: h264
+  quality: standard

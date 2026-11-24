@@ -1,0 +1,25 @@
+# Generic preset for footage of unknown origin.
+# Deinterlaces only if analysis finds interlacing, applies light denoising.
+#
+# Encoder settings left out here (crf, preset, pix_fmt) come from the
+# codec + quality table: h264/standard = CRF 18, preset veryfast.
+description: Generic footage - detect interlacing, light denoise
+
+deinterlace:
+  enabled: true        # only applied if the footage is detected as interlaced
+  force: false         # true = deinterlace even if detection says progressive
+  mode: send_field     # send_field = 50i -> 50p (smooth); send_frame = 50i -> 25p
+  parity: auto         # auto | tff | bff
+
+denoise:
+  enabled: true
+  method: hqdn3d       # hqdn3d (fast) | nlmeans (slower, better detail)
+  strength: light      # light | medium | strong
+
+audio:
+  keep: true
+  sync: true           # resample against timestamps to keep tape audio in sync
+
+encode:
+  codec: h264          # h264 | h265
+  quality: standard    # standard | best

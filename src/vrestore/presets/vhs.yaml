@@ -1,0 +1,20 @@
+# VHS / S-VHS captures. Interlaced, soft, with heavy chroma noise.
+description: VHS tape - deinterlace to double rate, medium denoise
+
+deinterlace:
+  enabled: true
+  mode: send_field
+  parity: auto
+
+denoise:
+  enabled: true
+  method: hqdn3d
+  strength: medium
+
+audio:
+  keep: true
+  sync: true
+
+encode:
+  codec: h264
+  quality: standard

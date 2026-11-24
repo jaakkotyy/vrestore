@@ -1,0 +1,72 @@
+"""Rich tables for --info, --list-presets and the processing plan."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from rich.console import Console
+from rich.table import Table
+
+from vrestore.media import MediaInfo, format_duration, format_fps
+from vrestore.pipeline import Plan
+
+
+def media_table(media: MediaInfo) -> Table:
+    v = media.video
+    table = Table(title=str(media.path.name), show_header=False, title_justify="left")
+    table.add_column(style="bold")
+    table.add_column()
+    table.add_row("Container", media.format_name)
+    table.add_row("Duration", format_duration(media.duration))
+    if media.size:
+        table.add_row("Size", f"{media.size / 1_000_000:.1f} MB")
+    rate = f"{format_fps(v.fps)} fps" + (" (variable)" if v.is_vfr else "")
+    table.add_row("Video", f"{v.codec}, {v.width}x{v.height}, {rate}, {v.pix_fmt or '?'}")
+    aspect = v.display_aspect
+    table.add_row(
+        "Aspect",
+        f"SAR {v.sar.numerator}:{v.sar.denominator}, display {float(aspect):.3f}:1",
+    )
+    table.add_row("Field order (file)", str(v.field_order))
+    if media.interlace is not None:
+        il = media.interlace
+        verdict = f"interlaced, {il.field_order}" if il.interlaced else "progressive"
+        detail = f" (from {il.source})"
+        if il.counts is not None:
+            c = il.counts
+            detail += f"  idet: TFF {c.tff}, BFF {c.bff}, progressive {c.progressive}, undetermined {c.undetermined}"
+        table.add_row("Detected", verdict + detail)
+    if media.audio:
+        a = media.audio
+        table.add_row("Audio", f"{a.codec}, {a.sample_rate or '?'} Hz, {a.channels or '?'} ch")
+    else:
+        table.add_row("Audio", "none")
+    return table
+
+
+def plan_table(plan: Plan) -> Table:
+    table = Table(title="Processing plan", title_justify="left")
+    table.add_column("Stage", style="bold")
+    table.add_column("Settings")
+    table.add_column("Output")
+    table.add_row("input", "", plan.input_format.describe())
+    if plan.pre_filters:
+        table.add_row("cfr", "variable -> constant frame rate", plan.input_format.describe())
+    for p in plan.stages:
+        table.add_row(p.name, p.summary, p.fmt_out.describe() if p.name != "audio" else "")
+    table.add_row("encode", plan.encoder.describe(), str(plan.output))
+    return table
+
+
+def presets_table(presets: dict[str, Path], describe: dict[str, str]) -> Table:
+    table = Table(title="Presets", title_justify="left")
+    table.add_column("Name", style="bold")
+    table.add_column("Description")
+    table.add_column("File")
+    for name, path in presets.items():
+        table.add_row(name, describe.get(name, ""), str(path))
+    return table
+
+
+def print_table(console: Console, table: Table) -> None:
+    console.print(table)

@@ -1,0 +1,22 @@
+# Super 8 / 8 mm film scans. Frame-by-frame scans are progressive; transfers
+# made with a camcorder pointed at a projector may be interlaced, so
+# deinterlacing stays on but is only applied when detected.
+description: Super 8 film - grain-aware denoise, deinterlace only if detected
+
+deinterlace:
+  enabled: true
+  mode: send_field
+  parity: auto
+
+denoise:
+  enabled: true
+  method: nlmeans      # handles film grain better than hqdn3d; slower
+  strength: medium
+
+audio:
+  keep: true
+  sync: true
+
+encode:
+  codec: h264
+  quality: standard
