@@ -12,6 +12,12 @@ crop:
   auto: true           # DV often has a few black columns at the sides
   fill: none
 
+stabilize:
+  enabled: false       # turn on with --stabilize for shaky handheld footage
+  shakiness: 5
+  smoothing: 10
+  optzoom: 1
+
 denoise:
   enabled: true
   method: hqdn3d

@@ -18,6 +18,7 @@ def plan_for(preset="vhs", *overrides, start=None, duration=None, cropdetect="",
         config=preset_config(preset, *overrides),
         media=make_media(**media),
         runner=FakeRunner(cropdetect),
+        workdir=Path("work"),  # dry run: never created
         start=start,
         duration=duration,
     )
@@ -109,9 +110,10 @@ def test_vfr_input_gets_constant_rate_first():
 def test_film_retime_plan():
     _, plan = plan_for("film_super8", {"timing": {"enabled": True}}, interlaced=False, audio=True)
     names = [p.name for p in plan.stages]
-    assert names == ["timing", "crop", "deflicker", "denoise", "frame rate", "audio"]
+    assert names == ["timing", "crop", "deflicker", "stabilize", "denoise", "frame rate", "audio"]
     video, audio = graph(plan).split(";")
     assert video.startswith("[0:v:0]settb=1/18,setpts=N,fps=18,")
+    assert "deflicker=size=5:mode=am,vidstabtransform=" in video  # stabilize after deflicker, before denoise
     assert video.endswith(",fps=25[vout]")  # back to the file's rate at the very end
     assert "deflicker=size=5:mode=am" in video
     assert audio == "[0:a:0]aresample=async=1:first_pts=0,atempo=0.72[aout]"

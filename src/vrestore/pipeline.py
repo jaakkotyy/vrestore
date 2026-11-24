@@ -155,5 +155,7 @@ def execute(ctx: Context, plan: Plan) -> None:
             ctx.runner.run(command)
         os.replace(plan.partial, plan.output)
     except BaseException:
+        # Keep the work directory: analysis results are reused on the next run.
         plan.partial.unlink(missing_ok=True)
         raise
+    ctx.cleanup_workdir()

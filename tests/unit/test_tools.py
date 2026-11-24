@@ -1,10 +1,11 @@
 import os
+from pathlib import Path
 
 import pytest
 
-from vrestore.errors import ToolNotFoundError
+from vrestore.errors import ToolCapabilityError, ToolNotFoundError
 from vrestore.ffmpeg.runner import parse_progress_line
-from vrestore.tools import locate, parse_encoder_list, parse_ffmpeg_version, parse_filter_list
+from vrestore.tools import FFmpegTools, locate, parse_encoder_list, parse_ffmpeg_version, parse_filter_list
 
 FILTERS_V8 = """\
 Filters:
@@ -57,6 +58,16 @@ def test_parse_progress_line():
     assert parse_progress_line("out_time_us=2500000\n") == 2.5
     assert parse_progress_line("out_time_us=N/A") is None
     assert parse_progress_line("frame=12") is None
+
+
+def test_ffmpeg_without_vidstab_explains_fix():
+    tools = FFmpegTools(Path("ffmpeg"), Path("ffprobe"), _filters={"bwdif", "hqdn3d"}, _encoders={"libx264"})
+    tools.require(filters={"bwdif"}, encoders={"libx264"})  # all present: no error
+    with pytest.raises(ToolCapabilityError) as exc:
+        tools.require(filters={"vidstabdetect", "vidstabtransform"})
+    message = str(exc.value)
+    assert "vidstabdetect, vidstabtransform" in message
+    assert "vidstab" in message and "full" in message
 
 
 def test_missing_tool_message_explains_fix(monkeypatch):

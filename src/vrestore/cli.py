@@ -70,6 +70,7 @@ def cli_overrides(
     film_fps: float | None = None,
     speed_fix: TimingMethod | None = None,
     target_fps: str | None = None,
+    stabilize: bool | None = None,
 ) -> dict[str, Any]:
     """Translate CLI flags into a config override dict. Unset flags change nothing."""
     result: dict[str, Any] = {}
@@ -90,6 +91,8 @@ def cli_overrides(
             raise ConfigError(f"--crop expects auto, off or W:H:X:Y (e.g. 704:566:8:0), got '{crop}'")
     if deflicker is not None:
         put("deflicker.enabled", deflicker)
+    if stabilize is not None:
+        put("stabilize.enabled", stabilize)
     if film_fps is not None:
         put("timing", {"enabled": True, "film_fps": film_fps})
     if speed_fix is not None:
@@ -141,8 +144,9 @@ def default_log_file(output: Path) -> Path:
     return output.with_name(f"{output.stem}.restore.log")
 
 
-def default_workdir(output: Path) -> Path:
-    return output.parent / ".vrestore-work" / output.stem
+def job_workdir(output: Path, work_root: Path | None = None) -> Path:
+    """Per-output folder for analysis files and intermediates (removed after success)."""
+    return (work_root or output.parent / ".vrestore-work") / output.stem
 
 
 def _print_presets(console: Console) -> None:
@@ -203,6 +207,9 @@ def restore(
     deflicker: Annotated[
         bool | None, typer.Option("--deflicker/--no-deflicker", help="Even out brightness flicker (film).")
     ] = None,
+    stabilize: Annotated[
+        bool | None, typer.Option("--stabilize/--no-stabilize", help="Two-pass vid.stab stabilization.")
+    ] = None,
     codec: Annotated[VideoCodec | None, typer.Option(help="Output video codec.")] = None,
     quality: Annotated[Quality | None, typer.Option(help="'best' = slower preset, lower CRF.")] = None,
     crf: Annotated[int | None, typer.Option(min=0, max=51, help="Override the encoder CRF.")] = None,
@@ -221,6 +228,13 @@ def restore(
     ffmpeg: Annotated[Path | None, typer.Option(help="Path to ffmpeg (file or folder).")] = None,
     ffprobe: Annotated[Path | None, typer.Option(help="Path to ffprobe (file or folder).")] = None,
     log_file: Annotated[Path | None, typer.Option(help="Log file (default: next to the output).")] = None,
+    work_dir: Annotated[
+        Path | None,
+        typer.Option(help="Folder for temporary files (default: .vrestore-work next to the output)."),
+    ] = None,
+    keep_temp: Annotated[
+        bool, typer.Option("--keep-temp", help="Keep temporary files (e.g. motion analysis) after success.")
+    ] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show debug output and FFmpeg's log.")] = False,
     version: Annotated[
         bool | None, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show version.")
@@ -254,6 +268,7 @@ def restore(
                 film_fps=film_fps,
                 speed_fix=speed_fix,
                 target_fps=target_fps,
+                stabilize=stabilize,
             ),
             set_values=set_values or [],
             start=parse_time(start) if start else None,
@@ -262,6 +277,8 @@ def restore(
             info=info,
             overwrite=overwrite,
             log_file=log_file,
+            work_dir=work_dir,
+            keep_temp=keep_temp,
             verbose=verbose,
         )
     except VRestoreError as exc:
@@ -286,6 +303,8 @@ def _run(
     info: bool,
     overwrite: bool,
     log_file: Path | None,
+    work_dir: Path | None,
+    keep_temp: bool,
     verbose: bool,
 ) -> None:
     if input_path is None:
@@ -330,7 +349,8 @@ def _run(
             runner=runner,
             tools=tools,
             reporter=reporter,
-            workdir=default_workdir(output),
+            workdir=job_workdir(output, work_dir),
+            keep_temp=keep_temp,
             start=start,
             duration=duration,
             log=log,

@@ -107,6 +107,25 @@ class DeflickerConfig(_Model):
     mode: Literal["am", "gm", "hm", "qm", "cm", "pm", "median"] = "am"
 
 
+class StabilizeConfig(_Model):
+    """Two-pass vid.stab: vidstabdetect measures motion, vidstabtransform smooths it."""
+
+    enabled: bool = False
+    # Pass 1 (detect)
+    shakiness: int = Field(5, ge=1, le=10, description="How shaky the footage is; higher = faster motion")
+    accuracy: int = Field(15, ge=1, le=15)
+    stepsize: int = Field(6, ge=1, le=32)
+    mincontrast: float = Field(0.25, ge=0, le=1)
+    # Pass 2 (transform)
+    smoothing: int = Field(10, ge=0, le=500, description="Frames on each side used to smooth the camera path")
+    optzoom: Literal[0, 1, 2] = 1  # 0 = none, 1 = static zoom hiding borders, 2 = adaptive zoom
+    zoom: float = Field(0, ge=-50, le=50, description="Extra zoom in percent")
+    border: Literal["black", "keep"] = "black"  # keep = fill borders from previous frames
+    interpol: Literal["no", "linear", "bilinear", "bicubic"] = "bicubic"
+    tripod: bool = False  # lock to the first frame (camera on a tripod)
+    sharpen: bool = True  # light unsharp mask after the transform, as vid.stab recommends
+
+
 class DenoiseMethod(StrEnum):
     HQDN3D = "hqdn3d"
     NLMEANS = "nlmeans"
@@ -181,6 +200,7 @@ class PipelineConfig(_Model):
     timing: TimingConfig = Field(default_factory=TimingConfig)
     crop: CropConfig = Field(default_factory=CropConfig)
     deflicker: DeflickerConfig = Field(default_factory=DeflickerConfig)
+    stabilize: StabilizeConfig = Field(default_factory=StabilizeConfig)
     denoise: DenoiseConfig = Field(default_factory=DenoiseConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     encode: EncodeConfig = Field(default_factory=EncodeConfig)

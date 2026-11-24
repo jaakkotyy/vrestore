@@ -12,6 +12,12 @@ crop:
   bottom: 8            # head-switching noise
   fill: none
 
+stabilize:
+  enabled: false       # turn on with --stabilize for shaky handheld footage
+  shakiness: 5
+  smoothing: 10
+  optzoom: 1
+
 denoise:
   enabled: true
   method: hqdn3d

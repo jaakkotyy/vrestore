@@ -28,6 +28,14 @@ deflicker:
   size: 5
   mode: am
 
+stabilize:
+  enabled: true        # handheld cameras plus gate weave
+  shakiness: 6
+  smoothing: 12        # frames on each side; higher = smoother, floatier
+  optzoom: 1           # zoom in just enough to hide moving borders
+  border: black
+  sharpen: true
+
 denoise:
   enabled: true
   method: nlmeans      # handles film grain better than hqdn3d; slower
