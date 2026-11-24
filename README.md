@@ -215,6 +215,39 @@ only when encoding succeeded. A half-finished file never looks finished.
 
 ---
 
+## The window
+
+If you prefer not to type commands, there is a simple window:
+
+```powershell
+.\.venv\Scripts\restore-gui.exe
+```
+
+You can also double-click `restore-gui.exe` in the `.venv\Scripts` folder,
+or drag a video onto it.
+
+1. **Video:** pick a file. *Save as* fills in `<name>-restored.mp4` next to
+   it; change it if you like.
+2. **Preset:** pick one; its description is shown underneath.
+3. **Options:** leave a field at **(preset)** to keep the preset's setting,
+   or change it. The fields match the command-line flags of the same name.
+4. **Preview:** renders a few seconds from the time you enter, original and
+   restored side by side, and opens the result.
+5. **Show plan:** shows what would run, without running it. **Start** does
+   the real run. **Stop** ends it, along with FFmpeg and Real-ESRGAN.
+   Run it again to continue a stopped upscale.
+6. **Info:** shows what the video contains.
+
+The progress bar follows each step and shows an estimate of the time left.
+The messages below it are the same as on the command line, including the
+processing plan. After a run, **Open result** plays the file.
+
+The window runs the `restore` command with the settings you chose, and shows
+the command at the top of the messages. You can copy it to repeat the run
+from a terminal or a batch script.
+
+---
+
 ## Presets
 
 | Preset | For | Deinterlace | Crop | Denoise | Color | Audio |
@@ -750,6 +783,7 @@ output. It has the exact FFmpeg commands, which you can run by hand.
 | Module | Role |
 |---|---|
 | `cli.py` | Flags → config overrides, runs the pipeline |
+| `gui.py` | The tkinter window; runs the CLI with `--machine` (plain log lines and JSON progress) |
 | `config.py` | All settings (Pydantic models) |
 | `presets.py`, `presets/*.yaml` | Preset loading and merging |
 | `probe.py`, `media.py` | ffprobe + idet analysis; the `StreamFormat` passed between stages |
@@ -774,4 +808,4 @@ Phase 1, the command-line tool described here, is complete. Planned next:
   CUDA).
 - **Dust and scratch removal** for film.
 - **Colorization** of black-and-white footage.
-- **A graphical interface** with the preview built in.
+- **A richer interface:** the preview shown inside the window, and batches of tapes.

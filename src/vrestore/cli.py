@@ -31,7 +31,7 @@ from vrestore.logging_setup import setup_logging
 from vrestore.pipeline import build_plan, execute
 from vrestore.presets import build_config, deep_merge, list_presets, load_yaml, nested, parse_set_option
 from vrestore.probe import probe
-from vrestore.progress import RichReporter
+from vrestore.progress import LineReporter, RichReporter
 from vrestore.stages.encode import check_container
 from vrestore.tools import RealEsrgan, resolve_ffmpeg, resolve_realesrgan
 
@@ -57,6 +57,13 @@ def format_clock(seconds: float) -> str:
     hours, minutes = divmod(int(minutes), 60)
     sec = f"{rest:04.1f}".removesuffix(".0").zfill(2)
     return f"{hours}:{minutes:02d}:{sec}" if hours else f"{minutes}:{sec}"
+
+
+def make_console(machine: bool = False, stderr: bool = False) -> Console:
+    """The normal Rich console, or for --machine a wide, uncoloured one (the GUI shows it as is)."""
+    if machine:
+        return Console(stderr=stderr, width=140, no_color=True, highlight=False, soft_wrap=False)
+    return Console(stderr=stderr)
 
 
 def parse_time(text: str) -> float:
@@ -412,17 +419,21 @@ def restore(
         bool, typer.Option("--keep-temp", help="Keep temporary files (e.g. motion analysis) after success.")
     ] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show debug output and FFmpeg's log.")] = False,
+    machine: Annotated[
+        bool, typer.Option("--machine", hidden=True, help="Plain log lines and JSON progress (for the GUI).")
+    ] = False,
     version: Annotated[
         bool | None, typer.Option("--version", callback=_version_callback, is_eager=True, help="Show version.")
     ] = None,
 ) -> None:
-    console = Console(stderr=True)
+    console = make_console(machine, stderr=True)
     try:
         if show_presets:
-            _print_presets(Console())
+            _print_presets(make_console(machine))
             return
         _run(
             console,
+            machine=machine,
             input_path=input_path,
             output=output,
             preset=preset,
@@ -501,6 +512,7 @@ def _run(
     work_dir: Path | None,
     keep_temp: bool,
     verbose: bool,
+    machine: bool = False,
 ) -> None:
     if input_path is None:
         raise ConfigError("Missing INPUT file. Run 'restore --help' for usage.")
@@ -527,19 +539,19 @@ def _run(
 
     if log_file is None and output is not None and not (dry_run or info):
         log_file = default_log_file(output)
-    log = setup_logging(console, log_file, verbose)
+    log = setup_logging(console, log_file, verbose, plain=machine)
     log.debug("vrestore %s, preset %s", __version__, preset)
     log.debug("Effective config: %s", config.model_dump_json())
 
     tools = resolve_ffmpeg(config.tools)
-    reporter = RichReporter(console)
+    reporter = LineReporter(console.file) if machine else RichReporter(console)
     runner = DryRunRunner(reporter, log) if dry_run else SubprocessRunner(reporter, log)
 
     # One live progress display for the whole run; tables print above it.
     with reporter:
         media = probe(input_path, tools, runner, config.analysis, detect_interlace=True)
         if info:
-            Console().print(media_table(media))
+            make_console(machine).print(media_table(media))
             return
 
         assert output is not None
