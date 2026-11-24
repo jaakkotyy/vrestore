@@ -18,6 +18,7 @@ from vrestore.context import Context
 from vrestore.ffmpeg.command import Command, FFmpegCommand
 from vrestore.ffmpeg.filters import Filter
 from vrestore.media import StreamFormat
+from vrestore.preview import Preview, build_preview, find_font
 from vrestore.stages import Encoder, Job, Stage, StageKind, VideoSource, build_stages
 from vrestore.stages.encode import check_container
 
@@ -48,6 +49,7 @@ class Plan:
     video_source: VideoSource | None = None  # what the final pass reads video from
     final_filters: list[Filter] = field(default_factory=list)  # video filters of the final pass
     jobs: list[Job] = field(default_factory=list)  # EXTERNAL stage work, run before the commands
+    preview: Preview | None = None  # --preview: output_format is then the side-by-side picture
     commands: list[Command] = field(default_factory=list)
     required_filters: set[str] = field(default_factory=set)
     required_encoders: set[str] = field(default_factory=set)
@@ -121,15 +123,40 @@ def build_plan(ctx: Context, output: Path, stages: list[Stage] | None = None) ->
         final_filters=[*([] if source.is_original else source.filters), *segment],
         jobs=jobs,
     )
+    if ctx.preview:
+        plan.preview = plan_preview(ctx, plan)
+        plan.output_format = plan.preview.fmt
     plan.commands = [final_command(ctx, plan)]
     plan.required_filters = {f.name for f in plan.video_filters + plan.audio_filters}
     for p in planned:
         plan.required_filters |= p.stage.required_filters()
     plan.required_encoders = plan.encoder.required_encoders(plan.has_audio)
+    if plan.preview is not None:
+        plan.required_filters |= plan.preview.required_filters
     for job in jobs:
         plan.required_filters |= job.required_filters()
         plan.required_encoders |= job.required_encoders()
     return plan
+
+
+def plan_preview(ctx: Context, plan: Plan) -> Preview:
+    config = ctx.config.preview
+    font = None
+    if config.labels:
+        if ctx.tools is not None and "drawtext" not in ctx.tools.filters():
+            ctx.log.warning("This FFmpeg build has no drawtext filter: the preview is not labelled.")
+        else:
+            font = find_font(config.font)
+            if font is None and config.font is None:
+                ctx.log.warning("No font found for the preview labels (set preview.font): leaving them out.")
+    return build_preview(
+        config,
+        plan.input_format,
+        plan.output_format,
+        plan.encoder.settings().pix_fmt,
+        plan.pre_filters,
+        font,
+    )
 
 
 def final_command(ctx: Context, plan: Plan) -> Command:
@@ -143,7 +170,13 @@ def final_command(ctx: Context, plan: Plan) -> Command:
         src = cmd.add_input(ctx.media.path, start=ctx.start, duration=ctx.duration)
 
     video = plan.video_filters
-    if video:
+    if plan.preview is not None:
+        # The source video is read a second time for the original side.
+        cmd.add_chain([f"{vsrc}:v:0"], [*video, *plan.preview.after], ["vafter"])
+        cmd.add_chain([f"{src}:v:0"], plan.preview.before, ["vbefore"])
+        cmd.add_chain(["vbefore", "vafter"], plan.preview.stack, ["vout"])
+        cmd.map("[vout]")
+    elif video:
         cmd.add_chain([f"{vsrc}:v:0"], video, ["vout"])
         cmd.map("[vout]")
     else:
@@ -167,7 +200,8 @@ def final_command(ctx: Context, plan: Plan) -> Command:
     externals = [i for i, p in enumerate(plan.stages) if p.stage.kind is StageKind.EXTERNAL]
     tail = plan.stages[externals[-1] + 1 :] if externals else plan.stages
     names = [p.name for p in tail if p.name != "audio"] + ["encode"]
-    return cmd.build(plan.partial, description=f"Render ({' + '.join(names)})", duration=duration)
+    what = "Render preview" if plan.preview is not None else "Render"
+    return cmd.build(plan.partial, description=f"{what} ({' + '.join(names)})", duration=duration)
 
 
 def check_capabilities(ctx: Context, plan: Plan) -> None:

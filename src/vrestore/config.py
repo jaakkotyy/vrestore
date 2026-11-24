@@ -310,6 +310,17 @@ class EncodeConfig(_Model):
         return value
 
 
+class PreviewConfig(_Model):
+    """--preview: a short clip, original and restored side by side."""
+
+    seconds: float = Field(10.0, gt=0, le=600, description="Clip length unless --duration is given")
+    labels: bool = True  # "Original" / "Restored" captions
+    # Font for the captions. Unset = a common system font (Arial, Segoe UI,
+    # DejaVu Sans); captions are left out if none is found.
+    font: Path | None = None
+    max_width: int = Field(3840, ge=640, description="Scale the side-by-side picture down to this width")
+
+
 # --------------------------------------------------------------------------- tools
 
 
@@ -338,4 +349,5 @@ class PipelineConfig(_Model):
     upscale: UpscaleConfig = Field(default_factory=UpscaleConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     encode: EncodeConfig = Field(default_factory=EncodeConfig)
+    preview: PreviewConfig = Field(default_factory=PreviewConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)

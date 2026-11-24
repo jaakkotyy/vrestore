@@ -105,6 +105,16 @@ def upscale_args(clip: Path, out: Path, exe: Path, *extra: str) -> list[str]:
 # --------------------------------------------------------------------------- engine
 
 
+def test_preview_with_upscale(clip, fake_esrgan, esrgan_log, tmp_path):
+    out = tmp_path / "preview.mp4"
+    run_cli(*upscale_args(clip, out, fake_esrgan, "--preview", "1", "--duration", "2"))
+    video = stream(ffprobe_json(out), "video")
+    # 352 * 16/15 * 2 = 750.9 -> 750 wide restored; the original is scaled to the same size.
+    assert (video["width"], video["height"]) == (750 + 750, 576)
+    assert count_frames(out) == 50
+    assert len(calls(esrgan_log)) == 2  # only the 50 preview frames were upscaled (chunks of 30 + 20)
+
+
 def test_chunked_upscale_end_to_end(clip, fake_esrgan, esrgan_log, tmp_path):
     out = tmp_path / "up.mp4"
     run_cli(*upscale_args(clip, out, fake_esrgan))

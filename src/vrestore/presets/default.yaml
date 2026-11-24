@@ -48,3 +48,9 @@ audio:
 encode:
   codec: h264          # h264 | h265
   quality: standard    # standard | best
+
+preview:               # --preview TIME: original and restored side by side
+  seconds: 10          # clip length unless --duration is given
+  labels: true         # "Original" / "Restored" captions
+  font: null           # font file for the captions; null = Arial / Segoe UI / DejaVu Sans
+  max_width: 3840      # scale the side-by-side picture down to this width

@@ -50,6 +50,14 @@ class DeinterlaceChoice(StrEnum):
     OFF = "off"
 
 
+def format_clock(seconds: float) -> str:
+    """95.5 -> '1:35.5', 3600 -> '1:00:00'"""
+    minutes, rest = divmod(seconds, 60)
+    hours, minutes = divmod(int(minutes), 60)
+    sec = f"{rest:04.1f}".removesuffix(".0").zfill(2)
+    return f"{hours}:{minutes:02d}:{sec}" if hours else f"{minutes}:{sec}"
+
+
 def parse_time(text: str) -> float:
     """'90', '1:30', '00:01:30.5' -> seconds."""
     if not re.fullmatch(r"\d+(\.\d+)?|(\d+:){1,2}\d+(\.\d+)?", text.strip()):
@@ -227,6 +235,18 @@ def default_log_file(output: Path) -> Path:
     return output.with_name(f"{output.stem}.restore.log")
 
 
+def preview_output(input_path: Path, at: float) -> Path:
+    """Default --preview output: clip-preview-01-30.mp4 next to the input, not overwriting."""
+    whole = int(at)
+    hours, minutes, seconds = whole // 3600, whole // 60 % 60, whole % 60
+    stamp = f"{hours}-{minutes:02d}-{seconds:02d}" if hours else f"{minutes:02d}-{seconds:02d}"
+    base = input_path.with_name(f"{input_path.stem}-preview-{stamp}")
+    path, n = base.with_suffix(".mp4"), 2
+    while path.exists():  # keep earlier previews (e.g. other settings) for comparison
+        path, n = base.with_name(f"{base.name}-{n}").with_suffix(".mp4"), n + 1
+    return path
+
+
 def job_workdir(output: Path, work_root: Path | None = None) -> Path:
     """Per-output folder for analysis files and intermediates (removed after success)."""
     return (work_root or output.parent / ".vrestore-work") / output.stem
@@ -355,6 +375,14 @@ def restore(
         Path | None, typer.Option(help="Path to realesrgan-ncnn-vulkan (file or folder).")
     ] = None,
     start: Annotated[str | None, typer.Option(help="Start at this time (90 or 1:30).")] = None,
+    preview: Annotated[
+        str | None,
+        typer.Option(
+            metavar="TIME",
+            help="Render a short clip from TIME with the original and restored video side by side "
+            "(10 s, or --duration). Output defaults to INPUT-preview-MM-SS.mp4.",
+        ),
+    ] = None,
     duration: Annotated[str | None, typer.Option(help="Process only this long (seconds or MM:SS).")] = None,
     set_values: Annotated[
         list[str] | None,
@@ -428,6 +456,7 @@ def restore(
             set_values=set_values or [],
             start=parse_time(start) if start else None,
             duration=parse_time(duration) if duration else None,
+            preview=parse_time(preview) if preview is not None else None,
             dry_run=dry_run,
             info=info,
             overwrite=overwrite,
@@ -456,6 +485,7 @@ def _run(
     duration: float | None,
     dry_run: bool,
     info: bool,
+    preview: float | None = None,
     overwrite: bool,
     log_file: Path | None,
     work_dir: Path | None,
@@ -464,6 +494,12 @@ def _run(
 ) -> None:
     if input_path is None:
         raise ConfigError("Missing INPUT file. Run 'restore --help' for usage.")
+    if preview is not None and not info:
+        if start is not None:
+            raise ConfigError("--preview TIME sets where the clip starts: leave out --start.")
+        start = preview
+        if output is None:
+            output = preview_output(input_path, preview)
     if not info:
         if output is None:
             raise ConfigError("Missing output file: pass -o/--output.")
@@ -476,6 +512,8 @@ def _run(
         raise ConfigError("--duration must be greater than zero.")
 
     config: PipelineConfig = build_config(preset, [overrides, *map(parse_set_option, set_values)])
+    if preview is not None and duration is None:
+        duration = config.preview.seconds
 
     if log_file is None and output is not None and not (dry_run or info):
         log_file = default_log_file(output)
@@ -498,6 +536,13 @@ def _run(
         if start is not None and media.duration is not None and start >= media.duration:
             raise ConfigError(f"--start {start:g}s is past the end of the video ({media.duration:.1f}s).")
 
+        if preview is not None:
+            log.info(
+                "Preview: %gs from %s. Crop, stabilization and loudness are measured on this clip only, "
+                "so the full run may differ slightly.",
+                duration,
+                format_clock(start or 0.0),
+            )
         ctx = Context(
             config=config,
             media=media,
@@ -508,6 +553,7 @@ def _run(
             keep_temp=keep_temp,
             start=start,
             duration=duration,
+            preview=preview is not None,
             log=log,
         )
         if config.upscale.enabled:
