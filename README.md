@@ -22,6 +22,7 @@ FFmpeg filters for that kind of footage:
 | Color | Auto levels, faded-film cast removal, white balance, saturation | `normalize`, `colorbalance`, `eq`, … |
 | Frame interpolation | Real in-between frames: 25p → 50p, 18 fps film → 50p | `minterpolate` |
 | Upscale | AI upscaling 2×/3×/4× on the GPU, in resumable chunks | Real-ESRGAN (ncnn-vulkan) |
+| Sharpen | Crisper edges at the final size, brightness only | `cas` (adaptive) or `unsharp` |
 | Audio | Keeps tape audio in sync, removes hum and hiss, normalizes loudness | `aresample`, `afftdn`, `loudnorm` |
 | Encode | H.264 or H.265 in MP4, MKV or MOV | `libx264`, `libx265` |
 
@@ -310,8 +311,8 @@ To make your own preset, see [Configuration](#configuration).
 ## The stages in detail
 
 The stages always run in this order: deinterlace, film speed fix, crop,
-deflicker, stabilize, denoise, color, interpolate, upscale, frame rate,
-audio, encode. A stage that has nothing to do is skipped and does not show
+deflicker, stabilize, denoise, color, interpolate, upscale, sharpen, frame
+rate, audio, encode. A stage that has nothing to do is skipped and does not show
 up in the plan.
 
 ### Deinterlace
@@ -486,6 +487,27 @@ stopped (see [Long runs](#long-runs-interruptions-and-temporary-files)).
   - VHS is soft, and 2× is plenty: 4× only adds invented detail.
   - MiniDV upscales well.
   - Super 8 grain can be smoothed away, so preview first.
+
+### Sharpen
+
+Off in every preset; turn it on with `--sharpen light|medium|strong`. It
+makes edges crisper at the final picture size, after interpolation and
+upscaling, and touches only the brightness: sharpening tape color only brings
+out color noise.
+
+- `--sharpen-method cas` (the default) is AMD's contrast-adaptive
+  sharpening. It sharpens edges more than flat areas, so leftover noise
+  stays quieter. The levels are strength 0.6 / 0.8 / 0.9. Above 0.95 the
+  filter breaks into a pattern of artifacts, so keep `sharpen.params.strength`
+  below that.
+- `--sharpen-method unsharp` is the classic unsharp mask (5×5 amount 0.6,
+  7×7 amount 1.0, 7×7 amount 1.4). It sharpens everything evenly, noise
+  included, and leaves wider halos.
+
+Sharpening cannot bring back detail the tape or a low-bitrate capture never
+had; it makes the existing edges stand out. Denoise first (the presets do),
+or the noise is sharpened too. With `--upscale` it is often not needed:
+Real-ESRGAN already sharpens. Costs almost nothing in speed.
 
 ### Audio
 
@@ -680,6 +702,8 @@ Run `restore --help` for the full list.
 | `--saturation N` | 0–3, 1 = unchanged |
 | `--white-balance off\|grayworld\|KELVIN` | White balance |
 | `--cast none\|magenta\|red\|green\|blue` | Color cast removal |
+| `--sharpen off\|light\|medium\|strong` | Sharpening (brightness only) |
+| `--sharpen-method cas\|unsharp` | Adaptive / classic unsharp mask |
 | `--interpolate off\|double\|FPS` | Frame interpolation |
 | `--interpolate-mode motion\|blend` | Sharp but may warp / soft, never warps |
 | `--upscale 0\|2\|3\|4` | Real-ESRGAN factor |

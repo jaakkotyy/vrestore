@@ -19,6 +19,7 @@ from vrestore.config import (
     ParitySetting,
     PipelineConfig,
     Quality,
+    SharpenMethod,
     TimingMethod,
     UpscaleModel,
     VideoCodec,
@@ -113,6 +114,8 @@ def cli_overrides(
     chunk_frames: int | None = None,
     interpolate: str | None = None,
     interpolate_mode: str | None = None,
+    sharpen: DenoiseLevel | None = None,
+    sharpen_method: SharpenMethod | None = None,
 ) -> dict[str, Any]:
     """Translate CLI flags into a config override dict. Unset flags change nothing."""
     result: dict[str, Any] = {}
@@ -175,6 +178,12 @@ def cli_overrides(
         put("denoise.strength", denoise.value)
     if denoise_method is not None:
         put("denoise.method", denoise_method.value)
+    if sharpen is DenoiseLevel.OFF:
+        put("sharpen.enabled", False)
+    elif sharpen is not None:
+        put("sharpen", {"enabled": True, "strength": sharpen.value})
+    if sharpen_method is not None:
+        put("sharpen.method", sharpen_method.value)
     if denoise_device is not None:
         put("denoise.device", denoise_device.value)
     if deinterlace is DeinterlaceChoice.OFF:
@@ -296,6 +305,15 @@ def restore(
     denoise_device: Annotated[
         DenoiseDevice | None,
         typer.Option(help="Where nlmeans runs: auto = GPU (Vulkan) if it works, else CPU (~12x slower).",
+                     case_sensitive=False),
+    ] = None,
+    sharpen: Annotated[
+        DenoiseLevel | None,
+        typer.Option(help="Sharpen the picture (brightness only), or 'off'.", case_sensitive=False),
+    ] = None,
+    sharpen_method: Annotated[
+        SharpenMethod | None,
+        typer.Option(help="cas (adaptive, spares flat noisy areas) or unsharp (classic, stronger halos).",
                      case_sensitive=False),
     ] = None,
     deinterlace: Annotated[
@@ -473,6 +491,8 @@ def restore(
                 chunk_frames=chunk_frames,
                 interpolate=interpolate,
                 interpolate_mode=interpolate_mode,
+                sharpen=sharpen,
+                sharpen_method=sharpen_method,
             ),
             set_values=set_values or [],
             start=parse_time(start) if start else None,

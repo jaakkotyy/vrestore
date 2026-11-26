@@ -36,13 +36,15 @@ def test_every_option(video, tmp_path):
     s = Settings(
         input=str(video), output=str(tmp_path / "o.mkv"), preset="vhs", deinterlace="on", film_fps="18",
         speed_fix="decimate", stabilize="on", denoise="strong", denoise_method="nlmeans", color="off",
+        sharpen="light", sharpen_method="unsharp",
         interpolate="double", upscale="2", upscale_model="realesrgan-x4plus", loudnorm="off", codec="h265",
         quality="best",
     )
     args, _ = build_args(s, "run")
     assert args[3:] == [
         "--preset", "vhs", "--deinterlace", "on", "--film-fps", "18", "--speed-fix", "decimate", "--stabilize",
-        "--denoise", "strong", "--denoise-method", "nlmeans", "--no-color", "--interpolate", "double",
+        "--denoise", "strong", "--denoise-method", "nlmeans", "--no-color", "--sharpen", "light",
+        "--sharpen-method", "unsharp", "--interpolate", "double",
         "--upscale", "2", "--upscale-model", "realesrgan-x4plus", "--no-loudnorm", "--codec", "h265",
         "--quality", "best", "-y",
     ]

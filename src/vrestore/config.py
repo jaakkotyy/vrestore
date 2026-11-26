@@ -266,6 +266,25 @@ class UpscaleConfig(_Model):
         return value
 
 
+class SharpenMethod(StrEnum):
+    CAS = "cas"  # contrast-adaptive: sharpens edges more than flat (noisy) areas
+    UNSHARP = "unsharp"  # classic unsharp mask: even sharpening, wider halo
+
+
+class SharpenConfig(_Model):
+    """Sharpening of the brightness (luma) only; sharpening tape chroma brings out color noise.
+
+    Runs after interpolation and upscaling, at the final picture size.
+    """
+
+    enabled: bool = False
+    method: SharpenMethod = SharpenMethod.CAS
+    strength: Strength = Strength.MEDIUM
+    # Raw filter options merged over the strength table, e.g. {"strength": 0.85}
+    # for cas or {"luma_amount": 1.2} for unsharp.
+    params: dict[str, float | int] = Field(default_factory=dict)
+
+
 class AudioConfig(_Model):
     keep: bool = True
     sync: bool = True  # aresample=async=1 absorbs drift and gaps typical of tape captures
@@ -357,6 +376,7 @@ class PipelineConfig(_Model):
     color: ColorConfig = Field(default_factory=ColorConfig)
     interpolate: InterpolateConfig = Field(default_factory=InterpolateConfig)
     upscale: UpscaleConfig = Field(default_factory=UpscaleConfig)
+    sharpen: SharpenConfig = Field(default_factory=SharpenConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     encode: EncodeConfig = Field(default_factory=EncodeConfig)
     preview: PreviewConfig = Field(default_factory=PreviewConfig)

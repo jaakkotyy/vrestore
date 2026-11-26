@@ -12,6 +12,7 @@ from vrestore.stages.deinterlace import DeinterlaceStage
 from vrestore.stages.denoise import DenoiseStage
 from vrestore.stages.encode import Encoder
 from vrestore.stages.interpolate import InterpolateStage, Interpolator
+from vrestore.stages.sharpen import SharpenStage
 from vrestore.stages.stabilize import StabilizeStage
 from vrestore.stages.timing import FrameRateStage, TimingStage
 from vrestore.stages.upscale import UpscaleStage
@@ -28,6 +29,7 @@ __all__ = [
     "InterpolateStage",
     "Interpolator",
     "Job",
+    "SharpenStage",
     "StabilizeStage",
     "Stage",
     "StageKind",
@@ -60,6 +62,10 @@ def build_stages(config: PipelineConfig) -> list[Stage]:
         # upscale is ~2.6x faster than after (see stages/interpolate.py).
         InterpolateStage(config.interpolate, config.timing),
         UpscaleStage(config.upscale, config.encode),
+        # Sharpening last, at the final size: before Real-ESRGAN it would be read
+        # as detail and exaggerated, and minterpolate's motion search prefers
+        # unsharpened frames.
+        SharpenStage(config.sharpen),
         FrameRateStage(config.timing, interpolating=config.interpolate.enabled),
         AudioStage(config.audio),
     ]

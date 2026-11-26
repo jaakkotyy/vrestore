@@ -50,6 +50,8 @@ class Settings:
     denoise: str = PRESET  # (preset) | off | light | medium | strong
     denoise_method: str = PRESET  # (preset) | hqdn3d | nlmeans
     color: str = PRESET  # (preset) | on | off
+    sharpen: str = PRESET  # (preset) | off | light | medium | strong
+    sharpen_method: str = PRESET  # (preset) | cas | unsharp
     interpolate: str = "off"  # off | double | 50 | 60
     upscale: str = "off"  # off | 2 | 3 | 4
     upscale_model: str = UpscaleModel.ANIMEVIDEO_V3.value
@@ -88,6 +90,10 @@ def option_args(s: Settings) -> list[str]:
     if s.denoise_method != PRESET:
         args += ["--denoise-method", s.denoise_method]
     args += _on_off(s.color, "color")
+    if s.sharpen != PRESET:
+        args += ["--sharpen", s.sharpen]
+    if s.sharpen_method != PRESET:
+        args += ["--sharpen-method", s.sharpen_method]
     if s.interpolate != "off":
         args += ["--interpolate", s.interpolate]
     if s.upscale != "off":
@@ -323,6 +329,8 @@ class App:
             [("Denoise", "denoise", [PRESET, "off", "light", "medium", "strong"]),
              ("Method", "denoise_method", [PRESET, "hqdn3d", "nlmeans"]),
              ("Interpolate", "interpolate", ["off", "double", "50", "60"])],
+            [("Sharpen", "sharpen", [PRESET, "off", "light", "medium", "strong"]),
+             ("Method", "sharpen_method", [PRESET, "cas", "unsharp"])],
             [("Film shot at (fps)", "film_fps", ["off", "16", "18", "24"]),
              ("Film transfer", "speed_fix", ["retime", "decimate"]),
              ("Loudness", "loudnorm", [PRESET, "on", "off"])],

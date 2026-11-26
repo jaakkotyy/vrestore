@@ -36,6 +36,12 @@ upscale:
   square_pixels: true  # stretch non-square SD pixels so every player shows the right shape
   intermediate_crf: 10 # quality of the per-chunk intermediates (0 = lossless)
 
+sharpen:
+  enabled: false       # --sharpen light|medium|strong turns it on
+  method: cas          # cas = adaptive, spares flat noisy areas | unsharp = classic, wider halos
+  strength: medium     # light | medium | strong; brightness only, at the final size
+  params: {}           # raw filter options, e.g. {strength: 0.85} for cas (above 0.95 it breaks up)
+
 audio:
   keep: true
   sync: true           # resample against timestamps to keep tape audio in sync
