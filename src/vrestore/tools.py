@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -205,6 +206,17 @@ class FFmpegTools:
         raise ToolCapabilityError("\n".join(parts))
 
 
+def app_dir() -> Path | None:
+    """The folder of the packaged app (restore.exe, vrestore.exe), or None when run from Python."""
+    return Path(sys.executable).parent if getattr(sys, "frozen", False) else None
+
+
+def bundled_ffmpeg_dir() -> list[Path]:
+    """FFmpeg shipped with the packaged app, in its 'ffmpeg' folder; tried before PATH."""
+    folder = app_dir()
+    return [folder / "ffmpeg"] if folder else []
+
+
 def user_tools_dir() -> Path:
     """Where vrestore looks for tools unpacked by the user (e.g. %LOCALAPPDATA%\\vrestore\\tools)."""
     import platformdirs
@@ -249,7 +261,7 @@ def resolve_realesrgan(cfg: ToolsConfig) -> RealEsrgan:
 
 
 def resolve_ffmpeg(cfg: ToolsConfig) -> FFmpegTools:
-    ffmpeg = locate("ffmpeg", cfg.ffmpeg)
+    ffmpeg = locate("ffmpeg", cfg.ffmpeg, also_try=bundled_ffmpeg_dir())
     # ffprobe normally sits next to ffmpeg; prefer that over whatever is on PATH.
     ffprobe = locate("ffprobe", cfg.ffprobe, also_try=[ffmpeg.parent])
     first_line = _run_text([ffmpeg, "-hide_banner", "-version"]).splitlines()[:1]

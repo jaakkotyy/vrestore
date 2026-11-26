@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from enum import StrEnum
 from fractions import Fraction
 from pathlib import Path
@@ -12,6 +13,7 @@ import typer
 from rich.console import Console
 
 from vrestore import __version__
+from vrestore.batch import BatchResult, batch_outputs, folder_videos, output_folder
 from vrestore.config import (
     ColorCast,
     DenoiseDevice,
@@ -25,12 +27,20 @@ from vrestore.config import (
     VideoCodec,
 )
 from vrestore.context import Context
-from vrestore.display import media_table, plan_table, presets_table
+from vrestore.display import batch_table, media_table, plan_table, presets_table
 from vrestore.errors import ConfigError, ToolNotFoundError, VRestoreError
 from vrestore.ffmpeg.runner import DryRunRunner, SubprocessRunner
 from vrestore.logging_setup import setup_logging
 from vrestore.pipeline import build_plan, execute
-from vrestore.presets import build_config, deep_merge, list_presets, load_yaml, nested, parse_set_option
+from vrestore.presets import (
+    build_config,
+    deep_merge,
+    list_presets,
+    load_yaml,
+    nested,
+    parse_set_option,
+    save_preset as write_preset,
+)
 from vrestore.preview import check_still_output, still_window
 from vrestore.probe import probe
 from vrestore.progress import LineReporter, RichReporter
@@ -299,9 +309,15 @@ def _version_callback(value: bool) -> None:
 )
 def restore(
     input_path: Annotated[
-        Path | None, typer.Argument(metavar="INPUT", help="Video file to restore.", show_default=False)
+        Path | None,
+        typer.Argument(metavar="INPUT", help="Video file to restore, or a folder to restore every video in it.",
+                       show_default=False),
     ] = None,
-    output: Annotated[Path | None, typer.Option("--output", "-o", help="Output file (.mp4, .mkv, .mov).")] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Output file (.mp4, .mkv, .mov). For a folder: the folder for the "
+                     "results (default: a 'restored' folder inside it)."),
+    ] = None,
     preset: Annotated[
         str, typer.Option("--preset", "-p", help="Preset name (see --list-presets) or path to a .yaml file.")
     ] = "default",
@@ -447,7 +463,19 @@ def restore(
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Print the FFmpeg commands without running them.")] = False,
     info: Annotated[bool, typer.Option("--info", help="Show what the input contains and exit.")] = False,
     show_presets: Annotated[bool, typer.Option("--list-presets", help="List available presets and exit.")] = False,
-    overwrite: Annotated[bool, typer.Option("--overwrite", "-y", help="Replace an existing output file.")] = False,
+    save_preset: Annotated[
+        str | None,
+        typer.Option(metavar="NAME", help="Save the preset with your changes (flags, --set) as a new preset "
+                     "NAME, and run nothing."),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option(help="The description shown for a preset made with --save-preset.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option("--overwrite", "-y",
+                     help="Replace an existing output file. For a folder: redo videos already restored."),
+    ] = False,
     ffmpeg: Annotated[Path | None, typer.Option(help="Path to ffmpeg (file or folder).")] = None,
     ffprobe: Annotated[Path | None, typer.Option(help="Path to ffprobe (file or folder).")] = None,
     log_file: Annotated[Path | None, typer.Option(help="Log file (default: next to the output).")] = None,
@@ -471,52 +499,58 @@ def restore(
         if show_presets:
             _print_presets(make_console(machine))
             return
-        _run(
+        overrides = cli_overrides(
+            denoise=denoise,
+            denoise_method=denoise_method,
+            denoise_device=denoise_device,
+            deinterlace=deinterlace,
+            single_rate=single_rate,
+            field_order=field_order,
+            codec=codec,
+            quality=quality,
+            crf=crf,
+            encoder_preset=encoder_preset,
+            no_audio=no_audio,
+            ffmpeg=ffmpeg,
+            ffprobe=ffprobe,
+            crop=crop,
+            deflicker=deflicker,
+            film_fps=film_fps,
+            speed_fix=speed_fix,
+            target_fps=target_fps,
+            stabilize=stabilize,
+            color=color,
+            auto_levels=auto_levels,
+            saturation=saturation,
+            white_balance=white_balance,
+            cast=cast,
+            audio_denoise=audio_denoise,
+            loudnorm=loudnorm,
+            target_lufs=target_lufs,
+            highpass=highpass,
+            lowpass=lowpass,
+            upscale=upscale,
+            upscale_model=upscale_model,
+            realesrgan=realesrgan,
+            chunk_frames=chunk_frames,
+            interpolate=interpolate,
+            interpolate_mode=interpolate_mode,
+            sharpen=sharpen,
+            sharpen_method=sharpen_method,
+            clarity=clarity,
+        )
+        if save_preset is not None:
+            _save_preset(console, save_preset, input_path, preset, overrides, set_values or [], description,
+                         overwrite, machine)
+            return
+        run = _run_batch if input_path is not None and input_path.is_dir() else _run
+        run(
             console,
             machine=machine,
             input_path=input_path,
             output=output,
             preset=preset,
-            overrides=cli_overrides(
-                denoise=denoise,
-                denoise_method=denoise_method,
-                denoise_device=denoise_device,
-                deinterlace=deinterlace,
-                single_rate=single_rate,
-                field_order=field_order,
-                codec=codec,
-                quality=quality,
-                crf=crf,
-                encoder_preset=encoder_preset,
-                no_audio=no_audio,
-                ffmpeg=ffmpeg,
-                ffprobe=ffprobe,
-                crop=crop,
-                deflicker=deflicker,
-                film_fps=film_fps,
-                speed_fix=speed_fix,
-                target_fps=target_fps,
-                stabilize=stabilize,
-                color=color,
-                auto_levels=auto_levels,
-                saturation=saturation,
-                white_balance=white_balance,
-                cast=cast,
-                audio_denoise=audio_denoise,
-                loudnorm=loudnorm,
-                target_lufs=target_lufs,
-                highpass=highpass,
-                lowpass=lowpass,
-                upscale=upscale,
-                upscale_model=upscale_model,
-                realesrgan=realesrgan,
-                chunk_frames=chunk_frames,
-                interpolate=interpolate,
-                interpolate_mode=interpolate_mode,
-                sharpen=sharpen,
-                sharpen_method=sharpen_method,
-                clarity=clarity,
-            ),
+            overrides=overrides,
             set_values=set_values or [],
             start=parse_time(start) if start else None,
             duration=parse_time(duration) if duration else None,
@@ -656,6 +690,92 @@ def _run(
         log.info("Done: %s", output)
         if log_file:
             log.info("Log: %s", log_file)
+
+
+def _save_preset(
+    console: Console,
+    name: str,
+    input_path: Path | None,
+    preset: str,
+    overrides: dict[str, Any],
+    set_values: list[str],
+    description: str | None,
+    overwrite: bool,
+    machine: bool,
+) -> None:
+    if input_path is not None:
+        raise ConfigError("--save-preset only saves the settings and runs nothing: leave out INPUT.")
+    path = write_preset(name, preset, [overrides, *map(parse_set_option, set_values)], description, overwrite)
+    make_console(machine).print(f"Saved preset '{path.stem}': {path}", markup=False, highlight=False)
+
+
+def _run_batch(
+    console: Console,
+    *,
+    input_path: Path,
+    output: Path | None,
+    preset: str,
+    overrides: dict[str, Any],
+    set_values: list[str],
+    dry_run: bool,
+    info: bool,
+    preview: float | None = None,
+    still: float | None = None,
+    overwrite: bool,
+    log_file: Path | None,
+    verbose: bool,
+    machine: bool = False,
+    **rest: Any,
+) -> None:
+    """Restore every video in a folder with the same settings, one after another.
+
+    Videos whose result already exists are skipped (unless --overwrite), so a
+    stopped folder run continues where it left off. A failed video does not stop
+    the others; the run fails at the end if any did.
+    """
+    folder = input_path
+    if info or preview is not None or still is not None:
+        raise ConfigError("--info, --preview and --still work on one video: give a file, not a folder.")
+    if log_file is not None:
+        raise ConfigError("--log-file needs one video; a folder run writes a log next to each result.")
+    out_dir = output_folder(folder, output)
+    videos = folder_videos(folder)
+    if not videos:
+        raise ConfigError(f"No videos found in {folder}.")
+    build_config(preset, [overrides, *map(parse_set_option, set_values)])  # bad settings stop before the first video
+    outputs = batch_outputs(videos, out_dir)
+
+    log = setup_logging(console, None, verbose, plain=machine)
+    log.info("Folder: %d video(s) in %s -> %s", len(videos), folder, out_dir)
+    results: list[BatchResult] = []
+    for number, video in enumerate(videos, 1):
+        target = outputs[video]
+        log = setup_logging(console, None, verbose, plain=machine)  # the previous video's log file is closed
+        log.info("File %d of %d: %s", number, len(videos), video.name)
+        if target.exists() and not overwrite and not dry_run:
+            log.info("Skipped: %s is already there (use --overwrite to redo it).", target.name)
+            results.append(BatchResult(video, target, "skipped", message="already restored"))
+            continue
+        started = time.monotonic()
+        try:
+            _run(console, input_path=video, output=target, preset=preset, overrides=overrides,
+                 set_values=set_values, dry_run=dry_run, info=False, overwrite=True, log_file=None,
+                 verbose=verbose, machine=machine, **rest)
+        except VRestoreError as exc:
+            log = setup_logging(console, None, verbose, plain=machine)
+            log.error("%s failed: %s", video.name, exc)
+            reason = (str(exc).strip().splitlines() or ["error"])[0].rstrip(":").replace(str(video), video.name)
+            results.append(BatchResult(video, target, "failed", time.monotonic() - started,
+                                       f"{reason} (details in {default_log_file(target).name})"))
+        else:
+            results.append(BatchResult(video, target, "done", time.monotonic() - started))
+
+    log = setup_logging(console, None, verbose, plain=machine)
+    make_console(machine).print(batch_table(results, dry_run))
+    failed = [r for r in results if r.status == "failed"]
+    if failed:
+        raise VRestoreError(f"{len(failed)} of {len(results)} videos failed: {', '.join(r.video.name for r in failed)}.")
+    log.info("Folder done: %s", out_dir)
 
 
 def find_realesrgan(config: PipelineConfig, dry_run: bool, log) -> RealEsrgan | None:

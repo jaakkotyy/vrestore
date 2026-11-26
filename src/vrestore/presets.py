@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from datetime import date
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +16,7 @@ from vrestore.config import PipelineConfig
 from vrestore.errors import ConfigError
 
 BUILTIN_PRESET_DIR = Path(__file__).parent / "presets"
+PRESET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 _DEFAULT = object()
 
 
@@ -107,6 +111,66 @@ def format_validation_error(exc: ValidationError, source: str) -> str:
         location = ".".join(str(part) for part in err["loc"]) or "(root)"
         lines.append(f"  {location}: {err['msg']}")
     return "\n".join(lines)
+
+
+def check_preset_name(name: str) -> str:
+    """A preset name usable as a file name and on the command line; spaces become dashes."""
+    cleaned = "-".join(name.split())
+    if cleaned.lower().endswith((".yaml", ".yml")):
+        cleaned = cleaned.rsplit(".", 1)[0]
+    if not PRESET_NAME.fullmatch(cleaned):
+        raise ConfigError(f"'{name}' cannot be a preset name. Use letters, numbers, - _ and . "
+                          "(up to 40 characters), for example vhs-grandma-1992.")
+    return cleaned
+
+
+def _plain(value: Any) -> Any:
+    """Enums and nested values as plain YAML types."""
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(item) for item in value]
+    return value
+
+
+def save_preset(
+    name: str,
+    base: str,
+    overrides: list[dict[str, Any]],
+    description: str | None = None,
+    overwrite: bool = False,
+    folder: Path | None = None,
+) -> Path:
+    """Save a base preset plus changes as a new preset file in the user's preset folder.
+
+    The file holds the base preset's settings with the changes merged in, so it stands on
+    its own. The user config file is not baked in: it still applies on top at run time.
+    """
+    name = check_preset_name(name)
+    base_path = find_preset(base)
+    data = load_yaml(base_path)
+    for override in overrides:
+        data = deep_merge(data, override)
+    data.pop("description", None)
+    text = (description or "").strip() or f"Based on {base}"
+    data = _plain({"description": text, **data})
+    try:
+        PipelineConfig.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(format_validation_error(exc, f"preset {name}")) from exc
+
+    target = (folder or user_preset_dir()) / f"{name}.yaml"
+    if target.exists() and not overwrite:
+        raise ConfigError(f"A preset named '{name}' already exists ({target}). "
+                          "Use --overwrite (-y) to replace it.")
+    header = (f"# vrestore preset '{name}', saved {date.today().isoformat()} from the '{base}' preset.\n"
+              "# Edit it freely; every setting is explained in the built-in default.yaml.\n")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    target.write_text(header + body, encoding="utf-8")
+    return target
 
 
 def build_config(

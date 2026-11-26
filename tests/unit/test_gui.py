@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import preset_config
 from vrestore.errors import ConfigError
 from vrestore.gui import (
     PRESET,
@@ -17,10 +18,16 @@ from vrestore.gui import (
     Progress,
     Settings,
     build_args,
+    changed_tone,
     default_output,
+    is_preset_label,
+    preset_choices,
+    preset_label,
     format_seconds,
     parse_line,
     still_path,
+    tone_args,
+    tone_values,
 )
 from vrestore.progress import PROGRESS_PREFIX, LineReporter
 
@@ -58,6 +65,95 @@ def test_every_option(video, tmp_path):
         "--upscale", "2", "--upscale-model", "realesrgan-x4plus", "--no-loudnorm", "--codec", "h265",
         "--quality", "best", "-y",
     ]
+
+
+def test_interpolate_and_upscale_off_really_turn_them_off(video, tmp_path):
+    out = str(tmp_path / "o.mp4")
+    args, _ = build_args(Settings(input=str(video), output=out, interpolate="off", upscale="off",
+                                  upscale_model="realesrgan-x4plus"), "run")
+    assert args[3:] == ["--preset", "default", "--interpolate", "off", "--upscale", "0", "-y"]
+    args, _ = build_args(Settings(input=str(video), output=out, upscale_model="realesrgan-x4plus"), "run")
+    assert args[3:] == ["--preset", "default", "--upscale-model", "realesrgan-x4plus", "-y"]
+
+
+def test_film_off_turns_a_film_presets_speed_fix_off(video, tmp_path):
+    out = str(tmp_path / "o.mp4")
+    args, _ = build_args(Settings(input=str(video), output=out, film_fps="off", speed_fix="decimate"), "run")
+    assert args[3:] == ["--preset", "default", "--set", "timing.enabled=false", "-y"]
+    args, _ = build_args(Settings(input=str(video), output=out, film_fps="18"), "run")
+    assert args[3:] == ["--preset", "default", "--film-fps", "18", "-y"]
+
+
+def test_preset_choices_describe_what_the_preset_does():
+    choices = preset_choices(preset_config("hi8", {
+        "sharpen": {"enabled": True, "strength": "strong"}, "interpolate": {"enabled": True, "fps": 50},
+        "timing": {"enabled": True, "film_fps": 18}, "deinterlace": {"enabled": True, "force": True},
+    }))
+    assert choices["sharpen"] == "strong" and choices["clarity"] == "off"
+    assert choices["interpolate"] == "50" and choices["film_fps"] == "18" and choices["deinterlace"] == "on"
+    assert choices["upscale"] == "off" and choices["upscale_model"] == "realesr-animevideov3"
+    assert preset_label("strong") == "preset: strong" and is_preset_label("preset: strong")
+    assert is_preset_label(PRESET) and not is_preset_label("strong")
+
+
+def test_tone_values_show_the_preset():
+    config = preset_config("hi8", {"color": {"contrast": 1.1, "cast": "blue"}, "crop": {"bottom": 20}})
+    values = tone_values(config)
+    assert values["contrast"] == "1.1" and values["cast"] == "blue" and values["crop_bottom"] == "20"
+    assert set(values) == {"levels_strength", "black_point", "contrast", "gamma", "saturation", "cast",
+                           "cast_strength", "crop_bottom"}
+
+
+def test_only_changed_tone_values_are_passed():
+    base = {"contrast": "1.1", "gamma": "1", "cast": "blue", "crop_bottom": "8"}
+    changed = changed_tone({"contrast": "1.10", "gamma": "0,92", "cast": "blue", "crop_bottom": "20"}, base)
+    assert changed == {"contrast": "", "gamma": "0,92", "cast": "", "crop_bottom": "20"}
+    assert tone_args(Settings(**changed)) == ["--color", "--set", "color.gamma=0.92", "--set", "crop.bottom=20",
+                                              "--set", "crop.enabled=true"]
+    assert tone_args(Settings()) == []
+
+
+def test_tone_flags_turn_the_stage_on_unless_color_is_off():
+    assert tone_args(Settings(levels_strength="1")) == ["--color", "--auto-levels", "--set",
+                                                        "color.levels_strength=1.0"]
+    assert tone_args(Settings(color="off", saturation="1.2")) == ["--set", "color.saturation=1.2"]
+    assert tone_args(Settings(color="on", cast="green")) == ["--set", "color.cast=green"]
+
+
+@pytest.mark.parametrize(("field", "text", "message"), [
+    ("black_point", "0.7", "Black point: '0.7' is not allowed"),
+    ("gamma", "lots", "Gamma: 'lots' is not allowed"),
+    ("crop_bottom", "-3", "Bottom crop"),
+    ("crop_bottom", "2.5", "Bottom crop"),
+])
+def test_tone_values_are_checked(field, text, message):
+    with pytest.raises(ConfigError, match=message):
+        tone_args(Settings(**{field: text}))
+
+
+def test_a_folder_restores_every_video_and_skips_finished_ones(tmp_path):
+    (tmp_path / "tape1.avi").write_bytes(b"x")
+    assert default_output(str(tmp_path)) == str(tmp_path / "restored")
+    out = str(tmp_path / "restored")
+    args, output = build_args(Settings(input=str(tmp_path), output=out, denoise="light"), "run")
+    assert args == [str(tmp_path), "-o", out, "--preset", "default", "--denoise", "light"]  # no -y: skip finished
+    assert output == Path(out)
+    args, _ = build_args(Settings(input=str(tmp_path), output=out, redo=True), "run")
+    assert args[-1] == "-y"
+    args, output = build_args(Settings(input=str(tmp_path), output=out), "dry-run")
+    assert args[-1] == "--dry-run" and output is None
+
+
+@pytest.mark.parametrize("mode", ["still", "preview", "info"])
+def test_a_folder_cannot_be_tried_frame_by_frame(tmp_path, mode):
+    (tmp_path / "tape1.avi").write_bytes(b"x")
+    with pytest.raises(ConfigError, match="work on one video"):
+        build_args(Settings(input=str(tmp_path), output=str(tmp_path / "restored")), mode)
+
+
+def test_a_folder_without_videos(tmp_path):
+    with pytest.raises(ConfigError, match="no videos"):
+        build_args(Settings(input=str(tmp_path), output=str(tmp_path / "restored")), "run")
 
 
 def test_no_audio_replaces_loudness(video, tmp_path):
@@ -115,6 +211,46 @@ def test_default_output():
 
 def test_preset_sentinel_is_not_a_cli_value():
     assert PRESET.startswith("(")  # never confused with a real choice
+
+
+# --------------------------------------------------------------------------- help
+
+
+def test_help_markup():
+    from vrestore.gui import help_runs
+
+    runs = help_runs("Title", "Intro with **bold**, *italic* and `code`.\n\n# Heading\n- A **bullet**")
+    assert runs == [
+        ("Title\n", ("h1",)),
+        ("Intro with ", ("para",)), ("bold", ("para", "bold")), (", ", ("para",)), ("italic", ("para", "italic")),
+        (" and ", ("para",)), ("code", ("para", "code")), (".", ("para",)), ("\n", ("para",)),
+        ("Heading\n", ("h2",)),
+        ("•  ", ("bullet",)), ("A ", ("bullet",)), ("bullet", ("bullet", "bold")), ("\n", ("bullet",)),
+    ]
+
+
+def test_every_help_topic_renders_cleanly():
+    from vrestore.gui import help_runs
+    from vrestore.help_text import TOPICS
+
+    titles = [title for title, _ in TOPICS]
+    assert len(titles) == len(set(titles)) and titles[0] == "Getting started"
+    for title, body in TOPICS:
+        text = "".join(chunk for chunk, _ in help_runs(title, body))
+        assert "**" not in text and "`" not in text, title  # all markup was understood
+        assert "\\n" not in body, title  # a literal backslash-n would show as text
+
+
+def test_help_names_the_windows_real_controls():
+    from vrestore.help_text import TOPICS
+
+    everything = " ".join(body for _, body in TOPICS)
+    for control in ("Browse…", "Folder…", "Compare frame", "Preview clip", "Show plan", "Start", "Stop",
+                    "Open result", "Reset all to preset", "Save as preset…", "Redo finished videos", "Save as…", "F1"):
+        assert control in everything, control
+    for field in ("Levels", "Black point", "Contrast", "Gamma", "Saturation", "Remove cast", "Cast strength",
+                  "Bottom crop", "Even loudness", "No sound", "Interpolate", "Upscale", "Shot at"):
+        assert field in everything, field
 
 
 # --------------------------------------------------------------------------- --machine output
@@ -216,7 +352,7 @@ def test_window_builds_and_runs_info(video, monkeypatch):
                 import queue
 
                 self.lines = queue.Queue()
-                for line in ["INFO Input: fake", PROGRESS_PREFIX + json.dumps(
+                for line in ["INFO Input: fake", "INFO File 2 of 3: tape 1.avi", PROGRESS_PREFIX + json.dumps(
                         {"task": "Detect interlacing", "done": 1, "total": 2, "elapsed": 1}), None]:
                     self.lines.put(line)
                 self.stopped, self.returncode = False, 0
@@ -227,10 +363,58 @@ def test_window_builds_and_runs_info(video, monkeypatch):
         assert app.vars["output"].get().endswith("tape 1-restored.mp4")  # follows the input
         app.vars["upscale"].set("off")
         assert str(app.widgets["upscale_model"].cget("state")) == "disabled"
+        app.vars["upscale"].set("2")
+        assert str(app.widgets["upscale_model"].cget("state")) == "readonly"
+        app.vars["upscale"].set("off")
+        assert app.changes() == ["upscale"]
+        app.reset_all()
+        # Every setting starts at the preset's value and says what that is.
+        app.vars["preset"].set("vhs")
+        vhs = gui.preset_choices(gui.load_preset_config("vhs"))
+        assert app.vars["denoise"].get() == "preset: " + vhs["denoise"]
+        assert app.vars["contrast"].get() == app.tone_base["contrast"] != ""
+        assert app.changes() == [] and "as it is" in app.changes_text.cget("text")
+        assert str(app.reset_button.cget("state")) == "disabled"
+        args = gui.option_args(app.settings())
+        assert args == ["--preset", "vhs"]  # nothing changed, nothing passed
+        # Changes are highlighted, listed and passed; another preset keeps them.
+        app.vars["gamma"].set("0.8")
+        app.vars["sharpen"].set("light")
+        assert app.changes() == ["sharpen", "gamma"]
+        assert "Sharpen, Gamma" in app.changes_text.cget("text")
+        assert str(app.labels["gamma"].cget("style")) == "Changed.TLabel"
+        assert str(app.labels["contrast"].cget("style")) == "TLabel"
+        assert "color.gamma=0.8" in gui.tone_args(app.settings())
+        app.vars["preset"].set("default")
+        assert app.vars["gamma"].get() == "0.8" and app.vars["sharpen"].get() == "light"
+        assert app.vars["contrast"].get() == gui.preset_tone_values("default")["contrast"]
+        # Reset all puts every field back to the preset.
+        app.vars["no_audio"].set(True)
+        app.reset_all()
+        assert app.changes() == [] and app.vars["no_audio"].get() is False
+        assert app.vars["gamma"].get() == app.tone_base["gamma"]
+        assert app.vars["sharpen"].get().startswith("preset: ")
+        # A folder: results go in its restored folder; one-video buttons are off.
+        app.vars["input"].set(str(video.parent))
+        assert app.vars["output"].get() == str(video.parent / "restored")
+        assert app.folder_text.cget("text") == "1 video in the folder"
+        assert str(app.still_button.cget("state")) == "disabled"
+        assert str(app.redo_check.cget("state")) == "normal"
+        app.vars["input"].set(str(video))
+        assert str(app.still_button.cget("state")) == "normal" and app.folder_text.cget("text") == ""
+        assert str(app.redo_check.cget("state")) == "disabled"
+        # Help: a tab with every topic; F1 jumps to it.
+        assert app.notebook.tab(app.notebook.select(), "text").strip() == "Restore"
+        app.show_help("A whole folder")
+        assert app.notebook.tab(app.notebook.select(), "text").strip() == "Help"
+        assert app.help_text.get("1.0", "1.end") == "A whole folder"
+        assert app.help_list.curselection() == (11,)
+        app.notebook.select(0)
         app.start("info")
         assert started == [[str(video), "--info"]]
         assert str(app.stop_button.cget("state")) == "normal"
         app.poll()
+        assert app.batch_status == "File 2 of 3: tape 1.avi"
         assert app.job is None and app.status.cget("text").startswith("Info shown")
         assert "INFO Input: fake" in app.text.get("1.0", "end")
     finally:

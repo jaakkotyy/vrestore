@@ -63,6 +63,27 @@ def plan_table(plan: Plan) -> Table:
     return table
 
 
+def batch_table(results, dry_run: bool = False) -> Table:
+    """The summary after a folder run: one row per video."""
+
+    def format_seconds(seconds: float) -> str:
+        minutes, secs = divmod(int(round(seconds)), 60)
+        return f"{minutes // 60}:{minutes % 60:02d}:{secs:02d}" if minutes >= 60 else f"{minutes}:{secs:02d}"
+
+    table = Table(title="Folder" + (" (dry run)" if dry_run else ""), title_justify="left")
+    table.add_column("Video", style="bold")
+    table.add_column("Result")
+    table.add_column("Time", justify="right")
+    table.add_column("Saved as / reason")
+    styles = {"done": "green", "skipped": "dim", "failed": "red"}
+    for r in results:
+        status = "planned" if dry_run and r.status == "done" else r.status
+        table.add_row(r.video.name, f"[{styles[r.status]}]{status}[/]",
+                      format_seconds(r.seconds) if r.status != "skipped" else "",
+                      r.message if r.status != "done" else r.output.name)
+    return table
+
+
 def presets_table(presets: dict[str, Path], describe: dict[str, str]) -> Table:
     table = Table(title="Presets", title_justify="left")
     table.add_column("Name", style="bold")

@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+build = ["pyinstaller>=6.10"]  # packaging/build_windows.py: the downloadable Windows app
 
 [project.scripts]
 restore = "vrestore.cli:main"

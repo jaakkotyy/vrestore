@@ -1,0 +1,59 @@
+vrestore {version} - restore old home videos
+==========================================
+
+vrestore cleans up digitized home video: VHS, Hi8 and Video8 tapes, MiniDV
+and Super 8 film scans. It removes interlacing lines, noise and color casts,
+evens out the sound, and can make motion smoother. Your original videos are
+never changed.
+
+
+STARTING IT
+-----------
+1. Unzip the whole folder somewhere, for example to Documents. Keep all the
+   files together: vrestore needs the "_internal" and "ffmpeg" folders.
+2. Double-click vrestore.exe.
+3. The first time, Windows may say "Windows protected your PC". That is
+   because the app is not signed with a paid certificate. Click
+   "More info", then "Run anyway".
+
+Tip: right-click vrestore.exe > Show more options > Send to > Desktop
+(create shortcut).
+
+
+USING IT
+--------
+1. Browse... : choose a video (or Folder... for a whole folder of videos).
+2. Preset    : pick the one that matches your source (vhs, hi8, minidv,
+               film_super8, or default if you are not sure).
+3. Type a time in "At" (for example 1:30) and press Compare frame: you see
+   the original and the restored picture side by side.
+4. Change settings until you like it. Save as preset... keeps them.
+5. Press Start. The result is saved next to the video as
+   <name>-restored.mp4.
+
+The Help tab (or F1) in the app explains every setting.
+
+
+GOOD TO KNOW
+------------
+- Works on Windows 10 and 11, 64-bit. No installation, no Python needed.
+- Uses the graphics card for denoising when it can (AMD, NVIDIA or Intel);
+  otherwise the processor, which is slower.
+- AI upscaling (Upscale) is not included. To add it, see the Help tab,
+  "Motion and size".
+- Your own presets are saved in %LOCALAPPDATA%\vrestore\presets. To share a
+  preset, send its .yaml file; the other person puts it in the same folder.
+- To remove vrestore, delete this folder (and %LOCALAPPDATA%\vrestore if you
+  want to remove your presets too).
+- restore.exe in this folder is the same tool for the command line
+  (run ".\restore.exe --help" in a terminal here).
+
+
+THIRD-PARTY SOFTWARE
+--------------------
+The "ffmpeg" folder contains FFmpeg (ffmpeg.exe, ffprobe.exe), a Windows
+build from https://www.gyan.dev/ffmpeg/builds/ under the GNU GPL version 3.
+Its licence and a list of its components, with where to get their source
+code, are in ffmpeg\LICENSE and ffmpeg\README.txt.
+vrestore also contains Python and the Python libraries typer, click, rich,
+pydantic, PyYAML and platformdirs, each under its own open-source licence.

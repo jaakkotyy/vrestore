@@ -7,3 +7,6 @@ dist/
 .vrestore-work/
 *.partial.*
 *.restore.log
+
+# Your own videos and test clips: never uploaded
+Test videos/

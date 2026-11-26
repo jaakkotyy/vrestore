@@ -40,12 +40,14 @@ for each run.
 - [Quick start](#quick-start)
 - [Presets](#presets)
 - [Recommended workflow](#recommended-workflow)
+- [A whole folder of videos](#a-whole-folder-of-videos)
 - [The stages in detail](#the-stages-in-detail)
 - [Speed and disk space](#speed-and-disk-space)
 - [Configuration](#configuration)
 - [Long runs, interruptions and temporary files](#long-runs-interruptions-and-temporary-files)
 - [Command reference](#command-reference)
 - [Troubleshooting](#troubleshooting)
+- [A downloadable app for others](#a-downloadable-app-for-others)
 - [Development](#development)
 - [Roadmap](#roadmap)
 
@@ -232,25 +234,46 @@ You can also double-click `restore-gui.exe` in the `.venv\Scripts` folder,
 or drag a video onto it.
 
 1. **Video:** pick a file. *Save as* fills in `<name>-restored.mp4` next to
-   it; change it if you like.
+   it; change it if you like. **Folder…** picks a whole folder instead; see
+   [A whole folder of videos](#a-whole-folder-of-videos).
 2. **Preset:** pick one; its description is shown underneath.
-3. **Options:** leave a field at **(preset)** to keep the preset's setting,
-   or change it. The fields match the command-line flags of the same name.
-4. **Compare frame:** renders the single frame at the *Preview from* time
+3. **Settings:** every setting starts at what the preset does, shown as
+   **preset: strong**, **preset: off** and so on. The settings are grouped:
+   *Clean-up*, *Detail*, *Motion and size*, *Film only*, *Color and tone* and
+   *Sound and file*. Pick another value to change one: its name turns blue,
+   and the line next to the preset lists everything you changed. **Reset all
+   to preset** puts every setting back. Picking another preset keeps your
+   changes and shows the new preset's values for the rest. **Save as
+   preset…** saves the preset with your changes under a new name (see
+   [Configuration](#configuration)) and switches to it.
+   The drop-downs match the command-line flags of the same name, and **off**
+   really turns a stage off, even when the preset has it on.
+4. **Color and tone:** the numbers start at the preset's values, with the
+   range next to each one: levels (0-1, 1 = full stretch), black point
+   (0-0.5), contrast, gamma and saturation (1 = unchanged; gamma below 1 =
+   richer mid-tones), the cast to remove and its strength (0-1), and the
+   bottom crop in pixels. Only the numbers you change are passed on, as
+   `--set color.contrast=1.2` and so on. Changing a color number turns color
+   correction on, and changing Levels turns auto levels on.
+5. **Compare frame:** renders the single frame at the *At* time
    with your settings and shows it next to the original in a window inside
    the app. Change a setting and press it again: the same window updates, so
    you can flip through settings quickly. **Save as…** keeps the image; the
    window's own copy is a temporary file.
-   **Preview:** renders a few seconds from the time you enter, original and
+   **Preview clip:** renders a few seconds from the time you enter, original and
    restored side by side, and opens the result in your video player.
-5. **Show plan:** shows what would run, without running it. **Start** does
+6. **Show plan:** shows what would run, without running it. **Start** does
    the real run. **Stop** ends it, along with FFmpeg and Real-ESRGAN.
    Run it again to continue a stopped upscale.
-6. **Info:** shows what the video contains.
+7. **Info:** shows what the video contains.
 
 The progress bar follows each step and shows an estimate of the time left.
 The messages below it are the same as on the command line, including the
 processing plan. After a run, **Open result** plays the file.
+
+The **Help** tab (or **F1**) explains every part of the window, every
+setting, how to try settings, folder runs, tips for the best result and
+common problems.
 
 The window runs the `restore` command with the settings you chose, and shows
 the command at the top of the messages. You can copy it to repeat the run
@@ -301,6 +324,42 @@ To make your own preset, see [Configuration](#configuration).
    estimate on the upscale row.
 4. **Run it.** If it is interrupted, run the same command again with `-y`;
    see [Long runs](#long-runs-interruptions-and-temporary-files).
+5. **More tapes of the same kind?** Restore the whole folder with the same
+   settings; see [A whole folder of videos](#a-whole-folder-of-videos).
+
+## A whole folder of videos
+
+Give a folder instead of a file, and vrestore restores every video in it, one
+after another, with the same settings:
+
+```powershell
+restore "D:\Tapes\1995" --preset video8-1995
+```
+
+- **Where the results go:** a `restored` folder inside it, for example
+  `D:\Tapes\1995\restored\tape1.mp4`, each with its own `.restore.log`.
+  Choose another folder with `-o "E:\Restored"`; it cannot be the folder of
+  the originals.
+- **Which files:** the videos directly in the folder (not in subfolders),
+  sorted by name: `.avi .mp4 .mkv .mov .m4v .mpg .mpeg .dv .vob .wmv .ts .m2ts`.
+  vrestore's own files are left out: `-restored` results (also renamed ones
+  such as `tape-restored-best.mp4`), previews and stills. Two videos with the
+  same name (`tape.avi`, `tape.mov`) are saved as `tape-avi.mp4` and
+  `tape-mov.mp4`.
+- **Finished videos are skipped,** so a stopped folder run continues where it
+  left off when you start it again. Add `-y` to redo them all.
+- **A video that fails does not stop the others.** At the end a table lists
+  every video as done, skipped or failed, with the time it took and the
+  reason for a failure. The run then ends with an error if any failed.
+- Try the settings on one of the videos first (`--still`, `--preview`):
+  those work on a single file only, as do `--info` and `--log-file`.
+  `--start` and `--duration` apply to every video.
+
+In the window, press **Folder…** next to *Browse…*. *Save as* becomes the
+output folder, the number of videos is shown next to it, and the status line
+shows which video is being worked on ("File 2 of 7: tape2.avi"). **Redo
+finished videos** is the same as `-y`. **Stop** ends the whole run, and
+**Open result** opens the output folder.
 
 ### About the preview
 
@@ -667,8 +726,19 @@ upscale:
   gpu: 0
 ```
 
-**Your own presets:** put a `.yaml` file in the `presets` folder next to
-`config.yaml` (`%LOCALAPPDATA%\vrestore\presets\`). It shows up in
+**Your own presets:** the quickest way is to choose a preset, change what
+you like, and save the result as a new preset: **Save as preset…** in the
+window, or on the command line:
+
+```powershell
+restore --preset vhs --denoise light --saturation 1.2 --save-preset grandma-vhs --description "Grandma's VHS tapes"
+```
+
+This writes `grandma-vhs.yaml` with all the settings of `vhs` plus your
+changes, and runs nothing. Add `-y` to replace a preset of the same name.
+
+Presets are `.yaml` files in the `presets` folder next to `config.yaml`
+(`%LOCALAPPDATA%\vrestore\presets\`), so you can also write or edit one by hand. It shows up in
 `--list-presets`. A preset with the same name as a built-in one replaces it.
 Start from a copy of a built-in preset in
 [`src/vrestore/presets/`](src/vrestore/presets/).
@@ -707,6 +777,9 @@ value gives an error that names the setting and the file it came from.
 restore INPUT [-o OUTPUT] [options]
 ```
 
+INPUT is a video file or a folder of videos (see
+[A whole folder of videos](#a-whole-folder-of-videos)).
+
 Times are given in seconds (`90`) or as `[HH:]MM:SS` (`1:30`, `1:02:03.5`).
 Run `restore --help` for the full list.
 
@@ -714,7 +787,7 @@ Run `restore --help` for the full list.
 
 | Option | |
 |---|---|
-| `-o, --output PATH` | Output file: `.mp4`, `.mkv`, `.mov`, `.m4v` |
+| `-o, --output PATH` | Output file: `.mp4`, `.mkv`, `.mov`, `.m4v`; for a folder, the output folder (default `restored` inside it) |
 | `-p, --preset NAME\|FILE` | Preset (default `default`) |
 | `--preview TIME` | Side-by-side clip from TIME (10 s or `--duration`) |
 | `--still TIME` | One side-by-side frame at TIME, saved as a PNG |
@@ -722,8 +795,9 @@ Run `restore --help` for the full list.
 | `--dry-run` | Print the plan and FFmpeg commands, run nothing |
 | `--info` | Show what the input contains |
 | `--list-presets` | List presets |
+| `--save-preset NAME`, `--description TEXT` | Save the preset with your changes as a new preset; runs nothing |
 | `--set KEY=VALUE` | Override any setting (repeatable) |
-| `-y, --overwrite` | Replace an existing output |
+| `-y, --overwrite` | Replace an existing output; for a folder, redo videos already restored |
 | `-v, --verbose` | Debug output and FFmpeg's log on screen |
 | `--log-file PATH`, `--work-dir PATH`, `--keep-temp` | Log and temporary files |
 | `--ffmpeg PATH`, `--ffprobe PATH`, `--realesrgan PATH` | Tool locations (file or folder) |
@@ -830,6 +904,53 @@ output. It has the exact FFmpeg commands, which you can run by hand.
 
 ---
 
+## A downloadable app for others
+
+To give vrestore to someone who has no Python or FFmpeg, build the Windows
+app: one zip with the window, the command line and FFmpeg inside.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[build]"
+.\.venv\Scripts\python.exe packaging\build_windows.py
+```
+
+This takes about a minute and writes `dist\vrestore-<version>-windows.zip`
+(about 210 MB; 510 MB unzipped). The zip holds one `vrestore` folder:
+
+| File | |
+|---|---|
+| `vrestore.exe` | The window |
+| `restore.exe` | The command line; the window runs it for every job |
+| `_internal\` | Python and the libraries |
+| `ffmpeg\` | `ffmpeg.exe` and `ffprobe.exe`, with FFmpeg's `LICENSE` and `README.txt` |
+| `READ ME FIRST.txt` | How to start and use it, for the person you give it to |
+
+- **FFmpeg** is copied from the FFmpeg vrestore uses on your PC (it must be a
+  build that ships its `LICENSE`, such as the Gyan "full" build). The packaged
+  app uses its own `ffmpeg` folder before anything on PATH.
+- **Real-ESRGAN is not included.** Without it, Upscale is greyed out with a
+  hint. It can be added later by unzipping it into
+  `%LOCALAPPDATA%\vrestore\tools\realesrgan` (the Help tab explains how).
+- The build script checks the result before zipping: the packaged
+  `restore.exe` must start, list the presets and read a video with the
+  bundled FFmpeg while FFmpeg is removed from PATH.
+- **Windows only**, 64-bit Windows 10 or 11. A Mac version would have to be
+  built on a Mac.
+- The app is **not code-signed**, so Windows shows "Windows protected your
+  PC" the first time; *More info* → *Run anyway* starts it.
+- Presets and settings live in the user's own `%LOCALAPPDATA%\vrestore`, not
+  in the app folder, so a newer zip can replace the old folder without
+  losing them. To share a preset, send its `.yaml` file.
+- **Licences:** FFmpeg is GPL; its licence and the list of its components
+  with links to their source code are in the `ffmpeg` folder, and
+  `READ ME FIRST.txt` names the third-party parts.
+
+Build files are in [`packaging/`](packaging/): `vrestore.spec` (PyInstaller:
+two programs sharing one folder), `build_windows.py`, the two entry scripts,
+and `READ ME FIRST.txt`.
+
+---
+
 ## Development
 
 ```powershell
@@ -856,8 +977,10 @@ output. It has the exact FFmpeg commands, which you can run by hand.
 |---|---|
 | `cli.py` | Flags → config overrides, runs the pipeline |
 | `gui.py` | The tkinter window; runs the CLI with `--machine` (plain log lines and JSON progress) |
+| `help_text.py` | The window's Help tab topics |
+| `batch.py` | Folder runs: which files, output names |
 | `config.py` | All settings (Pydantic models) |
-| `presets.py`, `presets/*.yaml` | Preset loading and merging |
+| `presets.py`, `presets/*.yaml` | Preset loading, merging and saving (`--save-preset`) |
 | `probe.py`, `media.py` | ffprobe + idet analysis; the `StreamFormat` passed between stages |
 | `stages/` | One module per stage. A stage reports its output format and returns FFmpeg filters, or, for Real-ESRGAN, a job that runs outside the filtergraph. |
 | `pipeline.py` | Fuses the stages into FFmpeg commands, and runs jobs and commands |
@@ -880,4 +1003,4 @@ Phase 1, the command-line tool described here, is complete. Planned next:
   CUDA).
 - **Dust and scratch removal** for film.
 - **Colorization** of black-and-white footage.
-- **A richer interface:** the preview shown inside the window, and batches of tapes.
+- **A richer interface:** the preview clip shown inside the window.
