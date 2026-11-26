@@ -79,3 +79,4 @@ def test_build_files_exist():
         assert (packaging / name).is_file(), name
     readme = (packaging / "READ ME FIRST.txt").read_text(encoding="utf-8")
     assert "{version}" in readme and "Run anyway" in readme and "GPL" in readme
+    assert "LICENSE.txt" in readme and "MIT License" in (packaging.parent / "LICENSE").read_text(encoding="utf-8")

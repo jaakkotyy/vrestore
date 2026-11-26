@@ -7,7 +7,8 @@ Run from the project folder with the project's Python:
 Needs PyInstaller (pip install "pyinstaller>=6.10") and an FFmpeg "full" build
 that vrestore can find (the same one it uses to restore videos). The zip holds
 one folder: vrestore.exe (the window), restore.exe (the command line), Python
-and its libraries in _internal, FFmpeg in ffmpeg, and READ ME FIRST.txt.
+and its libraries in _internal, FFmpeg in ffmpeg, READ ME FIRST.txt and
+LICENSE.txt (vrestore's MIT licence).
 Real-ESRGAN (AI upscaling) is not included.
 """
 
@@ -64,10 +65,15 @@ def add_ffmpeg(app: Path) -> None:
         raise SystemExit("FFmpeg's LICENSE file was not found next to its bin folder; it must ship with FFmpeg.")
 
 
-def add_readme(app: Path) -> None:
-    text = (PACKAGING / "READ ME FIRST.txt").read_text(encoding="utf-8").replace("{version}", __version__)
+def add_text(app: Path, source: Path, name: str) -> None:
+    text = source.read_text(encoding="utf-8").replace("{version}", __version__).replace("\r\n", "\n")
     # Windows line endings, so it reads well in any editor.
-    (app / "READ ME FIRST.txt").write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+    (app / name).write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+
+
+def add_readme(app: Path) -> None:
+    add_text(app, PACKAGING / "READ ME FIRST.txt", "READ ME FIRST.txt")
+    add_text(app, ROOT / "LICENSE", "LICENSE.txt")
 
 
 def smoke_test(app: Path) -> None:

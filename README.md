@@ -50,6 +50,7 @@ for each run.
 - [A downloadable app for others](#a-downloadable-app-for-others)
 - [Development](#development)
 - [Roadmap](#roadmap)
+- [License](#license)
 
 ---
 
@@ -924,6 +925,7 @@ This takes about a minute and writes `dist\vrestore-<version>-windows.zip`
 | `_internal\` | Python and the libraries |
 | `ffmpeg\` | `ffmpeg.exe` and `ffprobe.exe`, with FFmpeg's `LICENSE` and `README.txt` |
 | `READ ME FIRST.txt` | How to start and use it, for the person you give it to |
+| `LICENSE.txt` | vrestore's MIT licence |
 
 - **FFmpeg** is copied from the FFmpeg vrestore uses on your PC (it must be a
   build that ships its `LICENSE`, such as the Gyan "full" build). The packaged
@@ -941,7 +943,7 @@ This takes about a minute and writes `dist\vrestore-<version>-windows.zip`
 - Presets and settings live in the user's own `%LOCALAPPDATA%\vrestore`, not
   in the app folder, so a newer zip can replace the old folder without
   losing them. To share a preset, send its `.yaml` file.
-- **Licences:** FFmpeg is GPL; its licence and the list of its components
+- **Licences:** vrestore is MIT (`LICENSE.txt`); FFmpeg is GPL; its licence and the list of its components
   with links to their source code are in the `ffmpeg` folder, and
   `READ ME FIRST.txt` names the third-party parts.
 
@@ -1004,3 +1006,11 @@ Phase 1, the command-line tool described here, is complete. Planned next:
 - **Dust and scratch removal** for film.
 - **Colorization** of black-and-white footage.
 - **A richer interface:** the preview clip shown inside the window.
+
+---
+
+## License
+
+vrestore is released under the [MIT License](LICENSE). The downloadable
+Windows app also contains FFmpeg, which is under the GNU GPL version 3; its
+licence and the list of its components are in the app's `ffmpeg` folder.

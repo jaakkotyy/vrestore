@@ -49,6 +49,12 @@ GOOD TO KNOW
   (run ".\restore.exe --help" in a terminal here).
 
 
+LICENCE
+-------
+vrestore is free software under the MIT License; see LICENSE.txt in this
+folder. It comes with no warranty.
+
+
 THIRD-PARTY SOFTWARE
 --------------------
 The "ffmpeg" folder contains FFmpeg (ffmpeg.exe, ffprobe.exe), a Windows
