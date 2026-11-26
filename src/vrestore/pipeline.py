@@ -18,7 +18,7 @@ from vrestore.context import Context
 from vrestore.ffmpeg.command import Command, FFmpegCommand
 from vrestore.ffmpeg.filters import Filter
 from vrestore.media import StreamFormat
-from vrestore.preview import Preview, build_preview, find_font
+from vrestore.preview import STILL_OUTPUT_ARGS, Preview, build_preview, check_still_output, find_font, still_filters
 from vrestore.stages import Encoder, Job, Stage, StageKind, VideoSource, build_stages
 from vrestore.stages.denoise import add_vulkan_device
 from vrestore.stages.encode import check_container
@@ -75,7 +75,10 @@ def partial_path(output: Path) -> Path:
 
 
 def build_plan(ctx: Context, output: Path, stages: list[Stage] | None = None) -> Plan:
-    check_container(output)
+    if ctx.still_offset is not None:
+        check_still_output(output)
+    else:
+        check_container(output)
     fmt = StreamFormat.from_media(ctx.media)
     input_format = fmt
     pre: list[Filter] = []
@@ -126,14 +129,23 @@ def build_plan(ctx: Context, output: Path, stages: list[Stage] | None = None) ->
         final_filters=[*([] if source.is_original else source.filters), *segment],
         jobs=jobs,
     )
-    if ctx.preview:
+    if ctx.preview or ctx.still_offset is not None:
         plan.preview = plan_preview(ctx, plan)
         plan.output_format = plan.preview.fmt
+        if ctx.still_offset is not None:
+            fmt = plan.preview.fmt
+            extra = still_filters(ctx.still_offset / float(fmt.speed), fmt.fps, fmt.color_matrix)
+            plan.preview.stack += extra
+            plan.preview.required_filters |= {f.name for f in extra}
+            plan.preview.still_at = (ctx.start or 0.0) + ctx.still_offset
+            plan.output_format = fmt.evolve(pix_fmt="rgb24")
     plan.commands = [final_command(ctx, plan)]
     plan.required_filters = {f.name for f in plan.video_filters + plan.audio_filters}
     for p in planned:
         plan.required_filters |= p.stage.required_filters()
-    plan.required_encoders = plan.encoder.required_encoders(plan.has_audio)
+    plan.required_encoders = (
+        {"png"} if ctx.still_offset is not None else plan.encoder.required_encoders(plan.has_audio)
+    )
     if plan.preview is not None:
         plan.required_filters |= plan.preview.required_filters
     for job in jobs:
@@ -185,7 +197,8 @@ def final_command(ctx: Context, plan: Plan) -> Command:
     else:
         cmd.map(f"{vsrc}:v:0")
 
-    if plan.has_audio:
+    still = ctx.still_offset is not None
+    if plan.has_audio and not still:
         audio = plan.audio_filters
         if audio:
             cmd.add_chain([f"{src}:a:0"], audio, ["aout"])
@@ -194,7 +207,10 @@ def final_command(ctx: Context, plan: Plan) -> Command:
             cmd.map(f"{src}:a:0")
 
     add_vulkan_device(ctx, cmd)
-    cmd.output_options(*plan.encoder.output_args(plan.output_format, plan.output, plan.has_audio))
+    if still:
+        cmd.output_options(*STILL_OUTPUT_ARGS)
+    else:
+        cmd.output_options(*plan.encoder.output_args(plan.output_format, plan.output, plan.has_audio))
     cmd.output_options("-map_metadata", str(src))  # keep creation date and other tags
 
     duration = ctx.processed_duration
@@ -203,8 +219,8 @@ def final_command(ctx: Context, plan: Plan) -> Command:
     # Name the stages that run in this pass (after the last EXTERNAL stage).
     externals = [i for i, p in enumerate(plan.stages) if p.stage.kind is StageKind.EXTERNAL]
     tail = plan.stages[externals[-1] + 1 :] if externals else plan.stages
-    names = [p.name for p in tail if p.name != "audio"] + ["encode"]
-    what = "Render preview" if plan.preview is not None else "Render"
+    names = [p.name for p in tail if p.name != "audio"] + ([] if still else ["encode"])
+    what = "Render still frame" if still else "Render preview" if plan.preview is not None else "Render"
     return cmd.build(plan.partial, description=f"{what} ({' + '.join(names)})", duration=duration)
 
 

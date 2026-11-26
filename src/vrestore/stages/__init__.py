@@ -5,6 +5,7 @@ from __future__ import annotations
 from vrestore.config import DeinterlaceMode, PipelineConfig, TimingMethod
 from vrestore.stages.audio import AudioStage
 from vrestore.stages.base import Job, Stage, StageKind, VideoSource
+from vrestore.stages.clarity import ClarityStage
 from vrestore.stages.color import ColorStage
 from vrestore.stages.crop import CropStage
 from vrestore.stages.deflicker import DeflickerStage
@@ -19,6 +20,7 @@ from vrestore.stages.upscale import UpscaleStage
 
 __all__ = [
     "AudioStage",
+    "ClarityStage",
     "ColorStage",
     "CropStage",
     "DeflickerStage",
@@ -65,6 +67,7 @@ def build_stages(config: PipelineConfig) -> list[Stage]:
         # Sharpening last, at the final size: before Real-ESRGAN it would be read
         # as detail and exaggerated, and minterpolate's motion search prefers
         # unsharpened frames.
+        ClarityStage(config.clarity),  # broad contrast first, then fine edges
         SharpenStage(config.sharpen),
         FrameRateStage(config.timing, interpolating=config.interpolate.enabled),
         AudioStage(config.audio),

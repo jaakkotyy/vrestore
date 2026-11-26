@@ -30,6 +30,8 @@ class Context:
     start: float | None = None  # seconds into the input
     duration: float | None = None  # seconds to process
     preview: bool = False  # render original and restored side by side
+    # --still: keep only the frame this many seconds after start (input time), as a PNG
+    still_offset: float | None = None
     log: logging.Logger = field(default_factory=lambda: logging.getLogger("vrestore"))
 
     @property

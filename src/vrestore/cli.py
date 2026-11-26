@@ -31,6 +31,7 @@ from vrestore.ffmpeg.runner import DryRunRunner, SubprocessRunner
 from vrestore.logging_setup import setup_logging
 from vrestore.pipeline import build_plan, execute
 from vrestore.presets import build_config, deep_merge, list_presets, load_yaml, nested, parse_set_option
+from vrestore.preview import check_still_output, still_window
 from vrestore.probe import probe
 from vrestore.progress import LineReporter, RichReporter
 from vrestore.stages.encode import check_container
@@ -116,6 +117,7 @@ def cli_overrides(
     interpolate_mode: str | None = None,
     sharpen: DenoiseLevel | None = None,
     sharpen_method: SharpenMethod | None = None,
+    clarity: DenoiseLevel | None = None,
 ) -> dict[str, Any]:
     """Translate CLI flags into a config override dict. Unset flags change nothing."""
     result: dict[str, Any] = {}
@@ -184,6 +186,10 @@ def cli_overrides(
         put("sharpen", {"enabled": True, "strength": sharpen.value})
     if sharpen_method is not None:
         put("sharpen.method", sharpen_method.value)
+    if clarity is DenoiseLevel.OFF:
+        put("clarity.enabled", False)
+    elif clarity is not None:
+        put("clarity", {"enabled": True, "strength": clarity.value})
     if denoise_device is not None:
         put("denoise.device", denoise_device.value)
     if deinterlace is DeinterlaceChoice.OFF:
@@ -255,15 +261,18 @@ def default_log_file(output: Path) -> Path:
     return output.with_name(f"{output.stem}.restore.log")
 
 
-def preview_output(input_path: Path, at: float) -> Path:
-    """Default --preview output: clip-preview-01-30.mp4 next to the input, not overwriting."""
+def preview_output(input_path: Path, at: float, kind: str = "preview", suffix: str = ".mp4") -> Path:
+    """Default --preview output: clip-preview-01-30.mp4 next to the input, not overwriting.
+
+    --still uses kind="still", suffix=".png": clip-still-01-30.png.
+    """
     whole = int(at)
     hours, minutes, seconds = whole // 3600, whole // 60 % 60, whole % 60
     stamp = f"{hours}-{minutes:02d}-{seconds:02d}" if hours else f"{minutes:02d}-{seconds:02d}"
-    base = input_path.with_name(f"{input_path.stem}-preview-{stamp}")
-    path, n = base.with_suffix(".mp4"), 2
+    base = input_path.with_name(f"{input_path.stem}-{kind}-{stamp}")
+    path, n = base.with_suffix(suffix), 2
     while path.exists():  # keep earlier previews (e.g. other settings) for comparison
-        path, n = base.with_name(f"{base.name}-{n}").with_suffix(".mp4"), n + 1
+        path, n = base.with_name(f"{base.name}-{n}").with_suffix(suffix), n + 1
     return path
 
 
@@ -314,6 +323,11 @@ def restore(
     sharpen_method: Annotated[
         SharpenMethod | None,
         typer.Option(help="cas (adaptive, spares flat noisy areas) or unsharp (classic, stronger halos).",
+                     case_sensitive=False),
+    ] = None,
+    clarity: Annotated[
+        DenoiseLevel | None,
+        typer.Option(help="Local contrast for a punchier picture (adds no detail), or 'off'.",
                      case_sensitive=False),
     ] = None,
     deinterlace: Annotated[
@@ -417,6 +431,14 @@ def restore(
             "(10 s, or --duration). Output defaults to INPUT-preview-MM-SS.mp4.",
         ),
     ] = None,
+    still: Annotated[
+        str | None,
+        typer.Option(
+            metavar="TIME",
+            help="Save one frame at TIME as a PNG, original and restored side by side. "
+            "Output defaults to INPUT-still-MM-SS.png.",
+        ),
+    ] = None,
     duration: Annotated[str | None, typer.Option(help="Process only this long (seconds or MM:SS).")] = None,
     set_values: Annotated[
         list[str] | None,
@@ -493,11 +515,13 @@ def restore(
                 interpolate_mode=interpolate_mode,
                 sharpen=sharpen,
                 sharpen_method=sharpen_method,
+                clarity=clarity,
             ),
             set_values=set_values or [],
             start=parse_time(start) if start else None,
             duration=parse_time(duration) if duration else None,
             preview=parse_time(preview) if preview is not None else None,
+            still=parse_time(still) if still is not None else None,
             dry_run=dry_run,
             info=info,
             overwrite=overwrite,
@@ -527,6 +551,7 @@ def _run(
     dry_run: bool,
     info: bool,
     preview: float | None = None,
+    still: float | None = None,
     overwrite: bool,
     log_file: Path | None,
     work_dir: Path | None,
@@ -542,10 +567,17 @@ def _run(
         start = preview
         if output is None:
             output = preview_output(input_path, preview)
+    if still is not None and not info:
+        if preview is not None or start is not None or duration is not None:
+            raise ConfigError("--still TIME picks its own frames: leave out --preview, --start and --duration.")
+        if output is None:
+            output = preview_output(input_path, still, kind="still", suffix=".png")
+        check_still_output(output)
     if not info:
         if output is None:
             raise ConfigError("Missing output file: pass -o/--output.")
-        check_container(output)
+        if still is None:
+            check_container(output)
         if output.resolve() == input_path.resolve():
             raise ConfigError("The output file must be different from the input file.")
         if output.exists() and not overwrite and not dry_run:
@@ -557,7 +589,10 @@ def _run(
     if preview is not None and duration is None:
         duration = config.preview.seconds
 
-    if log_file is None and output is not None and not (dry_run or info):
+    if still is not None:
+        # One frame: no sound, and no log file next to every image.
+        config = config.model_copy(update={"audio": config.audio.model_copy(update={"keep": False})})
+    if log_file is None and output is not None and not (dry_run or info or still is not None):
         log_file = default_log_file(output)
     log = setup_logging(console, log_file, verbose, plain=machine)
     log.debug("vrestore %s, preset %s", __version__, preset)
@@ -578,6 +613,17 @@ def _run(
         if start is not None and media.duration is not None and start >= media.duration:
             raise ConfigError(f"--start {start:g}s is past the end of the video ({media.duration:.1f}s).")
 
+        window = None
+        if still is not None:
+            if media.duration is not None and still >= media.duration:
+                raise ConfigError(f"--still {still:g}s is past the end of the video ({media.duration:.1f}s).")
+            window = still_window(still, media.duration)
+            start, duration = window.start, window.duration
+            log.info(
+                "Still frame at %s: rendering from %s so filters that use neighbouring frames have settled.",
+                format_clock(still),
+                format_clock(start),
+            )
         if preview is not None:
             log.info(
                 "Preview: %gs from %s. Crop, stabilization and loudness are measured on this clip only, "
@@ -596,6 +642,7 @@ def _run(
             start=start,
             duration=duration,
             preview=preview is not None,
+            still_offset=window.offset if window is not None else None,
             log=log,
         )
         if config.upscale.enabled:

@@ -22,6 +22,7 @@ FFmpeg filters for that kind of footage:
 | Color | Auto levels, faded-film cast removal, white balance, saturation | `normalize`, `colorbalance`, `eq`, … |
 | Frame interpolation | Real in-between frames: 25p → 50p, 18 fps film → 50p | `minterpolate` |
 | Upscale | AI upscaling 2×/3×/4× on the GPU, in resumable chunks | Real-ESRGAN (ncnn-vulkan) |
+| Clarity | Local contrast for a punchier, more modern look (adds no detail) | `unsharp` (wide) |
 | Sharpen | Crisper edges at the final size, brightness only | `cas` (adaptive) or `unsharp` |
 | Audio | Keeps tape audio in sync, removes hum and hiss, normalizes loudness | `aresample`, `afftdn`, `loudnorm` |
 | Encode | H.264 or H.265 in MP4, MKV or MOV | `libx264`, `libx265` |
@@ -179,6 +180,9 @@ restore reel1.avi -o reel1.mp4 --preset film_super8 --film-fps 18
 # Look at 10 seconds from 1:30 first, original and restored side by side
 restore tape.avi --preset vhs --upscale 2 --preview 1:30
 
+# Or just one frame at 1:30, side by side, as a PNG image (takes seconds)
+restore tape.avi --preset vhs --still 1:30
+
 # Print the plan and the FFmpeg commands, without running anything
 restore tape.avi -o tape.mp4 --preset vhs --dry-run
 ```
@@ -232,8 +236,13 @@ or drag a video onto it.
 2. **Preset:** pick one; its description is shown underneath.
 3. **Options:** leave a field at **(preset)** to keep the preset's setting,
    or change it. The fields match the command-line flags of the same name.
-4. **Preview:** renders a few seconds from the time you enter, original and
-   restored side by side, and opens the result.
+4. **Compare frame:** renders the single frame at the *Preview from* time
+   with your settings and shows it next to the original in a window inside
+   the app. Change a setting and press it again: the same window updates, so
+   you can flip through settings quickly. **Save as…** keeps the image; the
+   window's own copy is a temporary file.
+   **Preview:** renders a few seconds from the time you enter, original and
+   restored side by side, and opens the result in your video player.
 5. **Show plan:** shows what would run, without running it. **Start** does
    the real run. **Stop** ends it, along with FFmpeg and Real-ESRGAN.
    Run it again to continue a stopped upscale.
@@ -284,6 +293,10 @@ To make your own preset, see [Configuration](#configuration).
    original on the left and the restored version on the right. Change
    settings and preview again; earlier previews are kept (`-2`, `-3`, …), so
    you can compare them.
+   For a quick look at one moment, `--still 12:40` saves that frame as
+   `tape-still-12-40.png`, original and restored side by side. It takes a few
+   seconds, so it is the fastest way to compare settings (see
+   [About the still frame](#about-the-still-frame)).
 3. **Check the plan** of the full run with `--dry-run`, especially the time
    estimate on the upscale row.
 4. **Run it.** If it is interrupted, run the same command again with `-y`;
@@ -306,13 +319,30 @@ To make your own preset, see [Configuration](#configuration).
   `--set preview.font=C:/Windows/Fonts/calibri.ttf`, or turn them off with
   `--set preview.labels=false`.
 
+### About the still frame
+
+`--still TIME` saves one frame as a PNG image with the same side-by-side
+layout, labels and font settings as the preview.
+
+- Some filters use neighbouring frames: temporal denoising, auto levels,
+  interpolation and stabilization. So vrestore renders the 2 seconds before
+  the chosen time and half a second after it, and keeps only the frame at
+  TIME. The picture matches what the full run shows at that moment.
+- The output defaults to `INPUT-still-MM-SS.png` next to the input (earlier
+  ones are kept as `-2`, `-3`, …); `-o` must end in `.png`.
+- No sound and no log file are written. `--start`, `--duration` and
+  `--preview` cannot be combined with it.
+- With `--upscale`, Real-ESRGAN still processes the whole 2.5 seconds, so a
+  still with `realesrgan-x4plus` takes over a minute.
+- A wide picture is scaled down to `preview.max_width` (3840 by default).
+
 ---
 
 ## The stages in detail
 
 The stages always run in this order: deinterlace, film speed fix, crop,
-deflicker, stabilize, denoise, color, interpolate, upscale, sharpen, frame
-rate, audio, encode. A stage that has nothing to do is skipped and does not show
+deflicker, stabilize, denoise, color, interpolate, upscale, clarity, sharpen,
+frame rate, audio, encode. A stage that has nothing to do is skipped and does not show
 up in the plan.
 
 ### Deinterlace
@@ -487,6 +517,22 @@ stopped (see [Long runs](#long-runs-interruptions-and-temporary-files)).
   - VHS is soft, and 2× is plenty: 4× only adds invented detail.
   - MiniDV upscales well.
   - Super 8 grain can be smoothed away, so preview first.
+
+### Clarity
+
+Off in every preset; turn it on with `--clarity light|medium|strong`. It
+raises the contrast between neighbouring areas (a face against a wall, a shirt
+against a chair) with a wide, gentle unsharp mask on the brightness. The
+picture looks punchier and more like newer video, but no detail is added.
+
+- Amounts 0.3 / 0.45 / 0.6 with a 13×13 kernel in SD. It works within about
+  4 pixels of an edge, wider than sharpen's 1 pixel. Smaller pictures get a
+  smaller kernel; 13×13 is FFmpeg's limit, so in HD the effect is finer.
+- Above about 0.8 (`--set clarity.params.luma_amount=0.9`) bright clothes get
+  dark halos and the picture turns crunchy.
+- It runs at the final size, after upscaling and before sharpening: clarity
+  for the shapes, sharpen for the fine edges. Use both for the strongest look.
+- A little more overall contrast suits it, e.g. `--set color.contrast=1.08`.
 
 ### Sharpen
 
@@ -671,6 +717,7 @@ Run `restore --help` for the full list.
 | `-o, --output PATH` | Output file: `.mp4`, `.mkv`, `.mov`, `.m4v` |
 | `-p, --preset NAME\|FILE` | Preset (default `default`) |
 | `--preview TIME` | Side-by-side clip from TIME (10 s or `--duration`) |
+| `--still TIME` | One side-by-side frame at TIME, saved as a PNG |
 | `--start TIME`, `--duration TIME` | Process only part of the input |
 | `--dry-run` | Print the plan and FFmpeg commands, run nothing |
 | `--info` | Show what the input contains |
@@ -702,6 +749,7 @@ Run `restore --help` for the full list.
 | `--saturation N` | 0–3, 1 = unchanged |
 | `--white-balance off\|grayworld\|KELVIN` | White balance |
 | `--cast none\|magenta\|red\|green\|blue` | Color cast removal |
+| `--clarity off\|light\|medium\|strong` | Local contrast (punchier, no added detail) |
 | `--sharpen off\|light\|medium\|strong` | Sharpening (brightness only) |
 | `--sharpen-method cas\|unsharp` | Adaptive / classic unsharp mask |
 | `--interpolate off\|double\|FPS` | Frame interpolation |

@@ -11,7 +11,17 @@ from pathlib import Path
 import pytest
 
 from vrestore.errors import ConfigError
-from vrestore.gui import PRESET, Job, Progress, Settings, build_args, default_output, format_seconds, parse_line
+from vrestore.gui import (
+    PRESET,
+    Job,
+    Progress,
+    Settings,
+    build_args,
+    default_output,
+    format_seconds,
+    parse_line,
+    still_path,
+)
 from vrestore.progress import PROGRESS_PREFIX, LineReporter
 
 
@@ -36,7 +46,7 @@ def test_every_option(video, tmp_path):
     s = Settings(
         input=str(video), output=str(tmp_path / "o.mkv"), preset="vhs", deinterlace="on", film_fps="18",
         speed_fix="decimate", stabilize="on", denoise="strong", denoise_method="nlmeans", color="off",
-        sharpen="light", sharpen_method="unsharp",
+        sharpen="light", sharpen_method="unsharp", clarity="medium",
         interpolate="double", upscale="2", upscale_model="realesrgan-x4plus", loudnorm="off", codec="h265",
         quality="best",
     )
@@ -44,7 +54,7 @@ def test_every_option(video, tmp_path):
     assert args[3:] == [
         "--preset", "vhs", "--deinterlace", "on", "--film-fps", "18", "--speed-fix", "decimate", "--stabilize",
         "--denoise", "strong", "--denoise-method", "nlmeans", "--no-color", "--sharpen", "light",
-        "--sharpen-method", "unsharp", "--interpolate", "double",
+        "--sharpen-method", "unsharp", "--clarity", "medium", "--interpolate", "double",
         "--upscale", "2", "--upscale-model", "realesrgan-x4plus", "--no-loudnorm", "--codec", "h265",
         "--quality", "best", "-y",
     ]
@@ -61,6 +71,15 @@ def test_preview_names_its_own_output(video):
     assert output == video.with_name("tape 1-preview-01-30.mp4")
     assert args[:3] == [str(video), "-o", str(output)]
     assert args[-4:] == ["--preview", "1:30", "--duration", "5"]
+
+
+def test_compare_frame_writes_to_a_temporary_image(video):
+    args, output = build_args(Settings(input=str(video), preview_at="0:37", denoise="strong"), "still")
+    assert output == still_path(video, 37)
+    assert output.name == "tape 1-still-00-37.png" and output.parent.name == "vrestore-stills"
+    assert output.parent != video.parent  # trying settings leaves no files next to the video
+    assert args[:3] == [str(video), "-o", str(output)]
+    assert args[3:] == ["--preset", "default", "--denoise", "strong", "--still", "0:37", "-y"]
 
 
 def test_dry_run_and_info(video, tmp_path):
@@ -214,5 +233,51 @@ def test_window_builds_and_runs_info(video, monkeypatch):
         app.poll()
         assert app.job is None and app.status.cget("text").startswith("Info shown")
         assert "INFO Input: fake" in app.text.get("1.0", "end")
+    finally:
+        root.destroy()
+
+
+def test_compare_frame_opens_the_image_in_a_window(video, tmp_path, monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        from vrestore import gui
+
+        image = tmp_path / "still.png"
+        tk.PhotoImage(width=8, height=4).write(str(image), format="png")
+        monkeypatch.setattr(gui, "still_path", lambda source, at: image)
+        started = []
+
+        class FakeJob:
+            def __init__(self, args):
+                started.append(args)
+                import queue
+
+                self.lines = queue.Queue()
+                self.lines.put(None)
+                self.stopped, self.returncode = False, 0
+
+        monkeypatch.setattr(gui, "Job", FakeJob)
+        app = gui.App(root)
+        app.vars["input"].set(str(video))
+        app.vars["preview_at"].set("0:20")
+        app.start("still")
+        args = started[0]
+        assert args[args.index("--still") + 1] == "0:20" and "-y" in args
+        assert any(a.startswith("preview.max_width=") for a in args)  # fits the screen
+        app.poll()
+        assert app.status.cget("text").startswith("Frame ready")
+        assert app.viewer is not None and app.viewer.winfo_exists()
+        assert app.viewer.title() == "Original | Restored at 0:20  —  preset default"
+        assert (app.photo.width(), app.photo.height()) == (8, 4)
+        assert app.last_output is None  # Open result stays for real runs and previews
+        first = app.viewer
+        app.start("still")
+        app.poll()
+        assert app.viewer is first  # the same window is updated
     finally:
         root.destroy()

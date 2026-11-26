@@ -84,10 +84,21 @@ class Preview:
     fmt: StreamFormat  # the side-by-side picture
     labels: bool
     required_filters: set[str] = field(default_factory=set)
+    still_at: float | None = None  # --still: the chosen time, seconds into the input
 
     def describe(self) -> str:
         labels = "" if self.labels else ", no labels (no font found)"
-        return f"original | restored side by side, {self.fmt.width}x{self.fmt.height}{labels}"
+        what = "original | restored side by side"
+        if self.still_at is not None:
+            what = f"one frame at {_clock(self.still_at)}, {what}, PNG"
+        return f"{what}, {self.fmt.width}x{self.fmt.height}{labels}"
+
+
+def _clock(seconds: float) -> str:
+    minutes, rest = divmod(seconds, 60)
+    hours, minutes = divmod(int(minutes), 60)
+    sec = f"{rest:05.2f}".rstrip("0").rstrip(".").zfill(2)
+    return f"{hours}:{minutes:02d}:{sec}" if hours else f"{minutes}:{sec}"
 
 
 def _label(text: str, font: Path, height: int) -> Filter:
@@ -192,3 +203,51 @@ def build_preview(
     )
     required = {f.name for f in before + after + stack}
     return Preview(before, after, stack, restored, fmt, labels, required)
+
+
+# --------------------------------------------------------------------------- still frame
+#
+# --still renders the same side-by-side picture for one moment and saves it as
+# a PNG. Filters that look at neighbouring frames (temporal denoise, auto
+# levels, interpolation, stabilization) need some frames before the chosen one
+# to settle, so a short stretch before it is rendered and only the frame at
+# the chosen time is kept.
+
+STILL_LEAD = 2.0  # seconds rendered before the chosen frame
+STILL_TAIL = 0.5  # and after it: interpolation needs the next frame
+STILL_SUFFIXES = {".png"}
+
+
+@dataclass(frozen=True)
+class StillWindow:
+    start: float  # where the render starts, seconds into the input
+    duration: float  # how long it is
+    offset: float  # the chosen frame, seconds after start (input time)
+
+
+def still_window(at: float, total: float | None = None) -> StillWindow:
+    start = max(0.0, at - STILL_LEAD)
+    end = at + STILL_TAIL if total is None else min(at + STILL_TAIL, total)
+    return StillWindow(start, max(end - start, 0.05), at - start)
+
+
+def still_filters(offset: float, fps: Fraction, matrix: str) -> list[Filter]:
+    """Keep the first frame at offset (output time) and turn it into RGB for the PNG."""
+    # Half a frame early, so rounding never skips the frame that is exactly there.
+    begin = max(0.0, offset - 0.5 / float(fps))
+    return [
+        Filter("trim", start=round(begin, 6)),
+        Filter("setpts", "PTS-STARTPTS"),
+        Filter("scale", in_color_matrix=matrix, flags="bicubic+full_chroma_int+accurate_rnd"),
+        Filter("format", "rgb24"),
+    ]
+
+
+STILL_OUTPUT_ARGS = ["-frames:v", "1", "-update", "1", "-c:v", "png", "-an"]
+
+
+def check_still_output(output: Path) -> None:
+    from vrestore.errors import ConfigError
+
+    if output.suffix.lower() not in STILL_SUFFIXES:
+        raise ConfigError(f"A still frame is saved as a PNG image: use a .png output, not '{output.suffix or '(none)'}'.")

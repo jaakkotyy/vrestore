@@ -36,6 +36,11 @@ upscale:
   square_pixels: true  # stretch non-square SD pixels so every player shows the right shape
   intermediate_crf: 10 # quality of the per-chunk intermediates (0 = lossless)
 
+clarity:
+  enabled: false       # --clarity light|medium|strong turns it on
+  strength: medium     # local contrast, brightness only: punchier, adds no detail
+  params: {}           # raw unsharp options, e.g. {luma_amount: 0.5}
+
 sharpen:
   enabled: false       # --sharpen light|medium|strong turns it on
   method: cas          # cas = adaptive, spares flat noisy areas | unsharp = classic, wider halos

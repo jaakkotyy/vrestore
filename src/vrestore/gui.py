@@ -11,9 +11,11 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -52,6 +54,7 @@ class Settings:
     color: str = PRESET  # (preset) | on | off
     sharpen: str = PRESET  # (preset) | off | light | medium | strong
     sharpen_method: str = PRESET  # (preset) | cas | unsharp
+    clarity: str = PRESET  # (preset) | off | light | medium | strong
     interpolate: str = "off"  # off | double | 50 | 60
     upscale: str = "off"  # off | 2 | 3 | 4
     upscale_model: str = UpscaleModel.ANIMEVIDEO_V3.value
@@ -94,6 +97,8 @@ def option_args(s: Settings) -> list[str]:
         args += ["--sharpen", s.sharpen]
     if s.sharpen_method != PRESET:
         args += ["--sharpen-method", s.sharpen_method]
+    if s.clarity != PRESET:
+        args += ["--clarity", s.clarity]
     if s.interpolate != "off":
         args += ["--interpolate", s.interpolate]
     if s.upscale != "off":
@@ -109,8 +114,13 @@ def option_args(s: Settings) -> list[str]:
     return args
 
 
+def still_path(input_path: Path, at: float) -> Path:
+    """Where Compare frame writes its image: a temporary folder, so trying settings leaves no files behind."""
+    return Path(tempfile.gettempdir()) / "vrestore-stills" / preview_output(Path(input_path.name), at, "still", ".png").name
+
+
 def build_args(s: Settings, mode: str) -> tuple[list[str], Path | None]:
-    """CLI arguments for a mode (run | dry-run | preview | info) and the file it will write.
+    """CLI arguments for a mode (run | dry-run | preview | still | info) and the file it will write.
 
     Raises ConfigError with a message for the user when a field is missing or wrong.
     """
@@ -121,6 +131,10 @@ def build_args(s: Settings, mode: str) -> tuple[list[str], Path | None]:
         raise ConfigError(f"The video file does not exist:\n{source}")
     if mode == "info":
         return [str(source), "--info"], None
+    if mode == "still":
+        at_text = s.preview_at.strip() or "0"
+        output = still_path(source, parse_time(at_text))
+        return [str(source), "-o", str(output), *option_args(s), "--still", at_text, "-y"], output
     if mode == "preview":
         at = parse_time(s.preview_at.strip() or "0")
         seconds = parse_time(s.preview_seconds.strip() or "10")
@@ -260,6 +274,9 @@ class App:
         self.root = root
         self.job: Job | None = None
         self.job_mode = ""
+        self.still_at = "0"  # the time of the last Compare frame
+        self.still_image: Path | None = None
+        self.viewer = None  # the Compare frame window, once opened
         self.job_output: Path | None = None
         self.last_output: Path | None = None
         self.auto_output = True  # the output name follows the input until the user changes it
@@ -291,7 +308,7 @@ class App:
         self._preset_changed()
         self._update_states()
         root.protocol("WM_DELETE_WINDOW", self.close)
-        self.write("Choose a video, a preset and any changes, then Preview a few seconds or Start.\n")
+        self.write("Choose a video, a preset and any changes, then Compare frame, Preview a few seconds, or Start.\n")
 
     # ------------------------------------------------------------------ layout
 
@@ -330,7 +347,8 @@ class App:
              ("Method", "denoise_method", [PRESET, "hqdn3d", "nlmeans"]),
              ("Interpolate", "interpolate", ["off", "double", "50", "60"])],
             [("Sharpen", "sharpen", [PRESET, "off", "light", "medium", "strong"]),
-             ("Method", "sharpen_method", [PRESET, "cas", "unsharp"])],
+             ("Method", "sharpen_method", [PRESET, "cas", "unsharp"]),
+             ("Clarity", "clarity", [PRESET, "off", "light", "medium", "strong"])],
             [("Film shot at (fps)", "film_fps", ["off", "16", "18", "24"]),
              ("Film transfer", "speed_fix", ["retime", "decimate"]),
              ("Loudness", "loudnorm", [PRESET, "on", "off"])],
@@ -362,6 +380,8 @@ class App:
         ttk.Label(bar, text="s").pack(side="left")
         self.preview_button = ttk.Button(bar, text="Preview", command=lambda: self.start("preview"))
         self.preview_button.pack(side="left", padx=(6, 0))
+        self.still_button = ttk.Button(bar, text="Compare frame", command=lambda: self.start("still"))
+        self.still_button.pack(side="left", padx=(6, 0))
         self.open_button = ttk.Button(bar, text="Open result", command=self.open_result, state="disabled")
         self.open_button.pack(side="right")
         self.stop_button = ttk.Button(bar, text="Stop", command=self.stop, state="disabled")
@@ -438,7 +458,7 @@ class App:
         self.widgets["upscale_model"].configure(state="disabled" if s.upscale == "off" else "readonly")
         self.widgets["speed_fix"].configure(state="disabled" if s.film_fps == "off" else "readonly")
         self.widgets["loudnorm"].configure(state="disabled" if s.no_audio else "readonly")
-        for button in (self.info_button, self.preview_button, self.start_button, self.dry_button):
+        for button in (self.info_button, self.preview_button, self.still_button, self.start_button, self.dry_button):
             button.configure(state="disabled" if running else "normal")
         self.stop_button.configure(state="normal" if running else "disabled")
         self.open_button.configure(state="normal" if self.last_output and self.last_output.exists() else "disabled")
@@ -455,6 +475,11 @@ class App:
         except ConfigError as exc:
             messagebox.showerror("vrestore", str(exc), parent=self.root)
             return
+        if mode == "still" and output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            # Fit the picture on the screen: two frames side by side get wide after an upscale.
+            args += ["--set", f"preview.max_width={max(640, self.root.winfo_screenwidth() - 80)}"]
+            self.still_at = self.settings().preview_at.strip() or "0"
         if mode == "run" and output is not None and output.exists():
             if not messagebox.askyesno("vrestore", f"{output.name} already exists. Replace it?", parent=self.root):
                 return
@@ -516,16 +541,57 @@ class App:
             self.write(f"\nStopped.{note}\n", "warning")
         elif job.returncode == 0:
             self.bar.configure(value=1000)
-            self.status.configure(text={"run": "Done", "preview": "Preview ready", "dry-run": "Plan shown",
-                                        "info": "Info shown"}[self.job_mode] + f" ({took}).")
+            self.status.configure(text={"run": "Done", "preview": "Preview ready", "still": "Frame ready",
+                                        "dry-run": "Plan shown", "info": "Info shown"}[self.job_mode] + f" ({took}).")
             if self.job_output is not None and self.job_output.exists():
-                self.last_output = self.job_output
+                if self.job_mode == "still":
+                    self.show_still(self.job_output)
+                else:
+                    self.last_output = self.job_output
                 if self.job_mode == "preview":
                     open_file(self.job_output)
         else:
             self.status.configure(text="Failed: see the messages below.")
         self.eta.configure(text="")
         self._update_states()
+
+    def show_still(self, image: Path) -> None:
+        """Show a Compare frame result in its own window (reused for the next one)."""
+        tk, ttk = self.tk, self.ttk
+        title = f"Original | Restored at {self.still_at}  —  preset {self.settings().preset}"
+        viewer = self.viewer
+        if viewer is None or not viewer.winfo_exists():
+            viewer = self.viewer = tk.Toplevel(self.root)
+            self.viewer_image = ttk.Label(viewer)
+            self.viewer_image.pack(padx=6, pady=6)
+            bar = ttk.Frame(viewer)
+            bar.pack(fill="x", padx=6, pady=(0, 6))
+            self.viewer_note = ttk.Label(bar, foreground="gray")
+            self.viewer_note.pack(side="left")
+            ttk.Button(bar, text="Save as…", command=self.save_still).pack(side="right")
+        self.photo = tk.PhotoImage(file=str(image))  # keep a reference, or Tk drops the picture
+        self.viewer_image.configure(image=self.photo)
+        self.viewer_note.configure(text="Change settings and press Compare frame again to update this view.")
+        self.still_image = image
+        viewer.title(title)
+        viewer.deiconify()
+        viewer.lift()
+
+    def save_still(self) -> None:
+        from tkinter import filedialog
+
+        image = self.still_image
+        if image is None or not image.exists():
+            return
+        source = Path(self.vars["input"].get().strip())
+        target = filedialog.asksaveasfilename(
+            parent=self.viewer, title="Save comparison image", defaultextension=".png",
+            initialdir=str(source.parent) if source.parent.is_dir() else None, initialfile=image.name,
+            filetypes=[("PNG image", "*.png")],
+        )
+        if target:
+            shutil.copyfile(image, target)
+            self.write(f"Saved {target}\n")
 
     def _remove_partial(self) -> None:
         if self.job_output is not None:

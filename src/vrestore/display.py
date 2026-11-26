@@ -54,6 +54,9 @@ def plan_table(plan: Plan) -> Table:
         table.add_row("cfr", "variable -> constant frame rate", plan.input_format.describe())
     for p in plan.stages:
         table.add_row(p.name, p.summary, p.fmt_out.describe() if p.name != "audio" else "")
+    if plan.preview is not None and plan.preview.still_at is not None:
+        table.add_row("still", plan.preview.describe(), str(plan.output))
+        return table
     if plan.preview is not None:
         table.add_row("preview", plan.preview.describe(), plan.output_format.describe())
     table.add_row("encode", plan.encoder.describe(), str(plan.output))

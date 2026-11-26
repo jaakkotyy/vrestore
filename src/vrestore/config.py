@@ -266,6 +266,19 @@ class UpscaleConfig(_Model):
         return value
 
 
+class ClarityConfig(_Model):
+    """Local contrast ("clarity"): a wide, gentle unsharp mask on the brightness.
+
+    It makes shapes and outlines stand out, which reads as a punchier, more
+    modern picture. It adds no detail. Runs at the final size, before sharpen.
+    """
+
+    enabled: bool = False
+    strength: Strength = Strength.MEDIUM
+    # Raw unsharp options merged over the table, e.g. {"luma_amount": 0.5}.
+    params: dict[str, float | int] = Field(default_factory=dict)
+
+
 class SharpenMethod(StrEnum):
     CAS = "cas"  # contrast-adaptive: sharpens edges more than flat (noisy) areas
     UNSHARP = "unsharp"  # classic unsharp mask: even sharpening, wider halo
@@ -376,6 +389,7 @@ class PipelineConfig(_Model):
     color: ColorConfig = Field(default_factory=ColorConfig)
     interpolate: InterpolateConfig = Field(default_factory=InterpolateConfig)
     upscale: UpscaleConfig = Field(default_factory=UpscaleConfig)
+    clarity: ClarityConfig = Field(default_factory=ClarityConfig)
     sharpen: SharpenConfig = Field(default_factory=SharpenConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     encode: EncodeConfig = Field(default_factory=EncodeConfig)
