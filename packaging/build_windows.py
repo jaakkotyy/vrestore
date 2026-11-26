@@ -1,4 +1,4 @@
-"""Build the downloadable Windows app: dist/vrestore-<version>-windows.zip.
+"""Build the downloadable Windows app: dist/vrestore-setup.exe and dist/vrestore-<version>-windows.zip.
 
 Run from the project folder with the project's Python:
 
@@ -10,6 +10,10 @@ one folder: vrestore.exe (the window), restore.exe (the command line), Python
 and its libraries in _internal, FFmpeg in ffmpeg, READ ME FIRST.txt and
 LICENSE.txt (vrestore's MIT licence).
 Real-ESRGAN (AI upscaling) is not included.
+
+The installer (vrestore-setup.exe) is made from the same folder with Inno Setup 6
+(free: winget install JRSoftware.InnoSetup) and packaging/vrestore.iss. Without
+Inno Setup only the zip is made.
 """
 
 from __future__ import annotations
@@ -105,6 +109,30 @@ def make_zip(app: Path) -> Path:
     return target
 
 
+def find_iscc() -> Path | None:
+    """Inno Setup's command-line compiler: on PATH, or where its installer puts it."""
+    found = shutil.which("iscc")
+    if found:
+        return Path(found)
+    folders = [Path(os.environ[name]) / sub for name, sub in
+               (("LOCALAPPDATA", "Programs"), ("ProgramFiles(x86)", ""), ("ProgramFiles", "")) if os.environ.get(name)]
+    return next((f / "Inno Setup 6" / "ISCC.exe" for f in folders if (f / "Inno Setup 6" / "ISCC.exe").is_file()),
+                None)
+
+
+def make_installer(app: Path) -> Path | None:
+    step("Installer")
+    iscc = find_iscc()
+    if iscc is None:
+        print("  Inno Setup 6 not found (winget install JRSoftware.InnoSetup); no installer made.")
+        return None
+    target = DIST / "vrestore-setup.exe"
+    target.unlink(missing_ok=True)
+    subprocess.run([str(iscc), "/Q", f"/DAppVersion={__version__}", f"/DSourceDir={app}", f"/O{DIST}",
+                    str(PACKAGING / "vrestore.iss")], check=True)
+    return target
+
+
 def size(path: Path) -> str:
     total = path.stat().st_size if path.is_file() else sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
     return f"{total / 1e6:.0f} MB"
@@ -119,9 +147,12 @@ def main() -> None:
     add_readme(app)
     smoke_test(app)
     target = make_zip(app)
+    installer = make_installer(app)
     step("Done")
-    print(f"  folder: {app} ({size(app)})")
-    print(f"  zip:    {target} ({size(target)})")
+    print(f"  folder:    {app} ({size(app)})")
+    print(f"  zip:       {target} ({size(target)})")
+    if installer:
+        print(f"  installer: {installer} ({size(installer)})")
 
 
 if __name__ == "__main__":

@@ -75,8 +75,14 @@ def test_upscale_is_greyed_out_without_realesrgan(monkeypatch):
 
 def test_build_files_exist():
     packaging = Path(__file__).resolve().parents[2] / "packaging"
-    for name in ("vrestore.spec", "build_windows.py", "vrestore_gui.py", "restore_cli.py", "READ ME FIRST.txt"):
+    for name in ("vrestore.spec", "vrestore.iss", "build_windows.py", "vrestore_gui.py", "restore_cli.py",
+                 "READ ME FIRST.txt"):
         assert (packaging / name).is_file(), name
+    script = (packaging / "vrestore.iss").read_text(encoding="utf-8")
+    # Per-user install (no administrator prompt), a fixed AppId so upgrades replace the old version, and a
+    # file name without the version so the "latest" download link never changes.
+    assert "PrivilegesRequired=lowest" in script and "AppId={{" in script
+    assert "OutputBaseFilename=vrestore-setup\n" in script
     readme = (packaging / "READ ME FIRST.txt").read_text(encoding="utf-8")
     assert "{version}" in readme and "Run anyway" in readme and "GPL" in readme
     assert "LICENSE.txt" in readme and "MIT License" in (packaging.parent / "LICENSE").read_text(encoding="utf-8")

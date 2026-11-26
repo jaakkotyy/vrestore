@@ -9,15 +9,19 @@ never changed.
 
 STARTING IT
 -----------
+If you installed it with vrestore-setup.exe: open the Start menu and click
+vrestore (or the desktop icon, if you ticked it).
+
+If you downloaded the zip instead:
 1. Unzip the whole folder somewhere, for example to Documents. Keep all the
    files together: vrestore needs the "_internal" and "ffmpeg" folders.
 2. Double-click vrestore.exe.
-3. The first time, Windows may say "Windows protected your PC". That is
-   because the app is not signed with a paid certificate. Click
-   "More info", then "Run anyway".
+   Tip: right-click vrestore.exe > Show more options > Send to > Desktop
+   (create shortcut).
 
-Tip: right-click vrestore.exe > Show more options > Send to > Desktop
-(create shortcut).
+The first time, Windows may say "Windows protected your PC". That is
+because the app is not signed with a paid certificate. Click "More info",
+then "Run anyway".
 
 
 USING IT
@@ -36,15 +40,18 @@ The Help tab (or F1) in the app explains every setting.
 
 GOOD TO KNOW
 ------------
-- Works on Windows 10 and 11, 64-bit. No installation, no Python needed.
+- Works on Windows 10 and 11, 64-bit. No Python needed.
 - Uses the graphics card for denoising when it can (AMD, NVIDIA or Intel);
   otherwise the processor, which is slower.
 - AI upscaling (Upscale) is not included. To add it, see the Help tab,
   "Motion and size".
 - Your own presets are saved in %LOCALAPPDATA%\vrestore\presets. To share a
   preset, send its .yaml file; the other person puts it in the same folder.
-- To remove vrestore, delete this folder (and %LOCALAPPDATA%\vrestore if you
-  want to remove your presets too).
+- To remove vrestore: if you installed it, use Settings > Apps > Installed
+  apps > vrestore > Uninstall; if you unzipped it, delete the folder. Your
+  presets stay in %LOCALAPPDATA%\vrestore; delete that folder too if you
+  want them gone.
+- A newer version installs over the old one; your presets are kept.
 - restore.exe in this folder is the same tool for the command line
   (run ".\restore.exe --help" in a terminal here).
 

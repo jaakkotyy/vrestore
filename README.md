@@ -3,6 +3,30 @@
 Restore and enhance digitized home videos: Super 8 film scans, VHS / S-VHS,
 Hi8 / Video8 and MiniDV / Digital8 tape captures.
 
+## Download
+
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-vrestore--setup.exe-2563eb?style=for-the-badge)](https://github.com/jaakkotyy/vrestore/releases/latest/download/vrestore-setup.exe)
+
+1. Click the button. `vrestore-setup.exe` (about 145 MB) downloads.
+2. Open it. If Windows says **"Windows protected your PC"**, click
+   **More info**, then **Run anyway**. (vrestore is safe, but it is not signed
+   with a paid certificate, so Windows does not recognise it yet.)
+3. Click **Install**. vrestore opens; next time, find it in the Start menu.
+
+Windows 10 or 11, 64-bit. Everything it needs is included. To remove it:
+Settings → Apps → Installed apps → vrestore → Uninstall. If you would rather
+not install anything, the [release page](https://github.com/jaakkotyy/vrestore/releases/latest)
+also has a zip to unzip and run.
+
+If your browser says the file "isn't commonly downloaded", choose **Keep**
+(in Edge: the **…** next to the download → **Keep** → **Show more** →
+**Keep anyway**).
+
+The rest of this page is for the command line and for developers; the app's
+**Help** tab explains everything you need in the window.
+
+---
+
 ```powershell
 restore tape.avi -o tape.mp4 --preset vhs --upscale 2 --denoise medium
 ```
@@ -35,6 +59,7 @@ for each run.
 
 ## Contents
 
+- [Download](#download)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Quick start](#quick-start)
@@ -908,15 +933,31 @@ output. It has the exact FFmpeg commands, which you can run by hand.
 ## A downloadable app for others
 
 To give vrestore to someone who has no Python or FFmpeg, build the Windows
-app: one zip with the window, the command line and FFmpeg inside.
+app: an installer and a zip, each with the window, the command line and
+FFmpeg inside.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[build]"
 .\.venv\Scripts\python.exe packaging\build_windows.py
 ```
 
-This takes about a minute and writes `dist\vrestore-<version>-windows.zip`
-(about 210 MB; 510 MB unzipped). The zip holds one `vrestore` folder:
+This takes about a minute and writes two files to `dist\`:
+
+- **`vrestore-setup.exe`** (about 145 MB): the installer. It installs for the
+  current user only (no administrator prompt) into
+  `%LOCALAPPDATA%\Programs\vrestore`, adds a Start menu entry and, if
+  ticked, a desktop icon, and appears in Settings → Apps for uninstalling. A
+  newer one installs over the old version. It is made with
+  [Inno Setup](https://jrsoftware.org/isinfo.php) 6 from
+  `packaging\vrestore.iss`; install that once with
+  `winget install JRSoftware.InnoSetup` (without it, only the zip is made).
+  Its name has no version number, so the link
+  `https://github.com/jaakkotyy/vrestore/releases/latest/download/vrestore-setup.exe`
+  always gets the newest release.
+- **`vrestore-<version>-windows.zip`** (about 210 MB; 510 MB unzipped): the
+  same app to unzip and run without installing.
+
+Both hold the same `vrestore` folder:
 
 | File | |
 |---|---|
@@ -948,8 +989,15 @@ This takes about a minute and writes `dist\vrestore-<version>-windows.zip`
   `READ ME FIRST.txt` names the third-party parts.
 
 Build files are in [`packaging/`](packaging/): `vrestore.spec` (PyInstaller:
-two programs sharing one folder), `build_windows.py`, the two entry scripts,
-and `READ ME FIRST.txt`.
+two programs sharing one folder), `vrestore.iss` (the installer),
+`build_windows.py`, the two entry scripts, and `READ ME FIRST.txt`.
+
+To publish a new version: raise `version` in `pyproject.toml` and
+`src/vrestore/__init__.py`, build, then upload both files as a GitHub release:
+
+```powershell
+gh release create v0.2.0 dist\vrestore-setup.exe dist\vrestore-0.2.0-windows.zip --title "vrestore 0.2.0"
+```
 
 ---
 
