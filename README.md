@@ -3,6 +3,10 @@
 Restore and enhance digitized home videos: Super 8 film scans, VHS / S-VHS,
 Hi8 / Video8 and MiniDV / Digital8 tape captures.
 
+Examples that I have made with the app but there is much more options than used in these:
+<img width="1242" height="460" alt="image" src="https://github.com/user-attachments/assets/30a8a082-b0d5-4151-a590-1bcf36b45c8e" />
+<img width="1600" height="1171" alt="image" src="https://github.com/user-attachments/assets/c99ac29f-c181-485a-b3fd-2f11702856b3" />
+
 ## Download
 
 [![Download for Windows](https://img.shields.io/badge/Download_for_Windows-vrestore--setup.exe-2563eb?style=for-the-badge)](https://github.com/jaakkotyy/vrestore/releases/latest/download/vrestore-setup.exe)
